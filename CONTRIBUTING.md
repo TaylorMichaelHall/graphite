@@ -36,9 +36,11 @@ The archive tests need `7z`. The app test includes sync if you give it an S3 ser
 
 ## Releasing
 
-From an up-to-date `main`:
+Write what changed under "Unreleased" in [CHANGELOG.md](CHANGELOG.md) as you go, in words that make sense to someone who only uses the app. It becomes the release notes.
 
-    npm version patch      # or minor; commits the new version and tags it
+Then, from an up-to-date `main`:
+
+    npm version patch      # or minor; names that section after the new version, commits and tags it
     git push --follow-tags
 
 The tag starts the [release workflow](.github/workflows/release.yml), which runs every check, builds the app and publishes it. To try the builds without publishing, run that workflow by hand on `main`.

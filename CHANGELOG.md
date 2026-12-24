@@ -1,0 +1,40 @@
+# Changelog
+
+What changed in each version, for people who use Graphite. The top section becomes the notes of the next release.
+
+## Unreleased
+
+**New**
+
+- **Tabs.** Ctrl+click or middle-click a note, link, day or search result to open it in a new tab. Each tab keeps its place, undo history and folds, and your tabs are there again when you unlock.
+- **Outline.** A panel beside the note lists its headings and follows along as you write or scroll (Ctrl+Shift+O).
+- **Folding.** Fold headings and list items with the arrows beside them. What's folded is remembered.
+- **Callouts**, as in Obsidian: `> [!tip] Title`, or `[!tip]-` for one that starts closed.
+- **Footnotes**, both `[^1]` and `^[inline]`. Click one to jump to its text and back.
+- **Tags.** A list of every tag, nested tags such as `#work/ideas`, tags in a note's properties, and suggestions while you type. Searching for `#work` finds exactly that tag and the ones under it.
+- **Better search.** "Quotes" find an exact phrase, accents don't matter, and you can limit results to a folder or dates.
+
+**Changed**
+
+- Callouts and footnotes are kept when you export to web pages, PDF or Word.
+- Ctrl+click on a link now opens it in a new tab. A plain click still opens it in the same one.
+
+## 0.1.3 (2026-12-24)
+
+- Fixed the window sometimes staying hidden on GNOME.
+
+## 0.1.2 (2026-12-24)
+
+- Settings shows which version you have.
+- AppImage managers such as Gear Lever can find updates, now that the project is public.
+
+## 0.1.1 (2026-12-24)
+
+- **A new file list.** Pick several files, drag them into folders, sort by name or date, and use the keyboard. It stays fast with thousands of notes.
+- **Trash.** Deleted notes are kept until you empty it.
+- **Month picker.** Click the month's name in the calendar to jump to any month of any year.
+- The calendar finds daily notes filed in subfolders, such as one per year.
+
+## 0.1.0 (2026-12-24)
+
+- The first release: an encrypted markdown journal that syncs through S3.
