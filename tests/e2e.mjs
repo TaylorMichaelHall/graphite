@@ -196,6 +196,7 @@ async function editing() {
   await page.click('.menu >> text="Move to trash"')
   await page.waitForSelector('.blank')
   await page.keyboard.press('Control+,')
+  assert.match(await page.innerText('.settings nav small'), /^Graphite \d+\.\d+\.\d+$/)
   for (const t of ['Appearance', 'Writing', 'Daily notes', 'Sync', 'Vault']) {
     await page.click(`.settings nav >> text="${t}"`)
     await page.waitForTimeout(80)
@@ -309,6 +310,9 @@ async function secrecy() {
 
   // Reopen: back where we were. Then quit with text unsaved.
   const again = await launch('secrecy')
+  await again.page.waitForSelector('form.unlock')
+  // A busy computer can take a moment to put the window on screen, and there's no picture until then.
+  await until('window drawn', async () => (await again.page.screenshot()).length > 0)
   await shot(again.page, 'lock')
   await unlock(again)
   await until('restored', async () => (await editorText(again.page)) === 'more XYZZYBODY LASTWORDS')

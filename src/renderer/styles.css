@@ -1172,8 +1172,16 @@ main {
   grid-template-columns: 176px minmax(0, 1fr);
 }
 .settings nav {
+  display: flex;
+  flex-direction: column;
   background: var(--desk);
   padding: 14px 8px;
+}
+.settings nav small {
+  margin-top: auto;
+  padding: 8px 12px 0;
+  color: var(--lead);
+  user-select: text;
 }
 .settings nav button {
   display: block;
@@ -1379,8 +1387,15 @@ main {
     grid-template-rows: auto 1fr;
   }
   .settings nav {
-    display: flex;
+    flex-direction: row;
+    align-items: center;
     overflow-x: auto;
+  }
+  .settings nav small {
+    order: 1;
+    margin: 0;
+    padding-top: 0;
+    white-space: nowrap;
   }
   .settings nav button {
     width: auto;

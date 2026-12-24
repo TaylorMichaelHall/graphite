@@ -40,6 +40,7 @@ export function Settings(p: Props) {
             {label}
           </button>
         ))}
+        <small>Graphite {p.version}</small>
       </nav>
       <div className="pane">
         <h2>{TABS.find(([t]) => t === p.tab)![1]}</h2>
