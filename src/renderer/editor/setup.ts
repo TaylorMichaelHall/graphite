@@ -1,14 +1,27 @@
 import type { CompletionContext, CompletionResult } from '@codemirror/autocomplete'
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
+import {
+  acceptCompletion,
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  closeCompletion,
+  completionKeymap,
+  completionStatus,
+  selectedCompletion,
+  selectedCompletionIndex,
+} from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown'
-import { indentUnit } from '@codemirror/language'
+import { indentUnit, syntaxTree } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import type { Extension, StateCommand } from '@codemirror/state'
 import { EditorSelection, EditorState, Prec } from '@codemirror/state'
+import type { Command } from '@codemirror/view'
 import { drawSelection, dropCursor, EditorView, keymap, placeholder } from '@codemirror/view'
+import { CALLOUT_TYPES } from '../../shared/callouts.ts'
 import { basename, dirname, isHidden } from '../../shared/paths.ts'
+import { TAG_NAME } from '../../shared/tags.ts'
 import { api } from '../api.ts'
 import { files } from '../files.ts'
 import type { PreviewHost } from './preview.ts'
@@ -113,6 +126,52 @@ function linkCompletions(cx: CompletionContext): CompletionResult | null {
   }
 }
 
+const TAG_START = new RegExp(`(?:^|(?<=[\\s(]))#${TAG_NAME}$`, 'u')
+
+async function tagCompletions(cx: CompletionContext): Promise<CompletionResult | null> {
+  const m = cx.matchBefore(TAG_START)
+  if (!m || /Code|Comment/.test(syntaxTree(cx.state).resolveInner(cx.pos, -1).name)) return null
+  const typed = m.text.slice(1).toLowerCase()
+  // What's been typed so far may itself be a tag by now, if the note was saved in the meantime.
+  const tags = (await api.tags().catch(() => [])).filter((t) => {
+    const name = t.name.toLowerCase()
+    return name !== typed && name.startsWith(typed)
+  })
+  if (cx.aborted || !tags.length) return null
+  return {
+    from: m.from + 1,
+    options: tags.map((t) => ({ label: t.name, type: 'tag', detail: String(t.count), boost: Math.min(t.count, 99) })),
+  }
+}
+
+function calloutCompletions(cx: CompletionContext): CompletionResult | null {
+  const m = cx.matchBefore(/^[> \t]*>[ \t]*\[!\w*$/)
+  if (!m) return null
+  return {
+    from: m.from + m.text.lastIndexOf('!') + 1,
+    validFor: /^\w*$/,
+    options: CALLOUT_TYPES.map((label) => ({
+      label,
+      apply(view: EditorView, _c: unknown, from: number, to: number) {
+        const closed = view.state.sliceDoc(to, to + 1) === ']'
+        view.dispatch({
+          changes: { from, to: closed ? to + 1 : to, insert: `${label}] ` },
+          selection: { anchor: from + label.length + 2 },
+          userEvent: 'input.complete',
+        })
+      },
+    })),
+  }
+}
+
+/** A tag list pops up while writing, so Enter must still end the line unless one was chosen with the arrows. */
+const tagEnter: Command = (view) => {
+  const { state } = view
+  const tagging = completionStatus(state) === 'active' && selectedCompletion(state)?.type === 'tag'
+  if (tagging && selectedCompletionIndex(state) === 0) closeCompletion(view)
+  return false
+}
+
 const EXT: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
@@ -162,7 +221,14 @@ export function editorSetup(o: SetupOptions): Extension {
     markdown({ base: markdownLanguage, codeLanguages: languages, extensions: journalSyntax, addKeymap: false }),
     markdownLanguage.data.of({ closeBrackets: { brackets: ['(', '['] } }),
     closeBrackets(),
-    autocompletion({ override: [linkCompletions], icons: false }),
+    // Before autocompletion, whose own Enter is just as high.
+    Prec.highest(
+      keymap.of([
+        { key: 'Enter', run: tagEnter },
+        { key: 'Tab', run: acceptCompletion },
+      ]),
+    ),
+    autocompletion({ override: [linkCompletions, tagCompletions, calloutCompletions], icons: false }),
     search({ top: true }),
     highlightSelectionMatches({ minSelectionLength: 3 }),
     placeholder(o.hint),

@@ -23,7 +23,7 @@ import { History } from './History.tsx'
 import { ImportDialog } from './Import.tsx'
 import type { NoteHandle, Target } from './NoteView.tsx'
 import { NoteView } from './NoteView.tsx'
-import { QuickOpen, Search } from './Palette.tsx'
+import { QuickOpen, Search, Tags } from './Palette.tsx'
 import type { Tab } from './Settings.tsx'
 import { describeSync, Settings } from './Settings.tsx'
 import { Trash } from './Trash.tsx'
@@ -39,6 +39,7 @@ type Overlay =
   | { kind: 'export'; scope: ExportScope }
   | { kind: 'import' }
   | { kind: 'trash' }
+  | { kind: 'tags' }
   | null
 
 export function Shell({ app }: { app: AppState }) {
@@ -179,6 +180,8 @@ export function Shell({ app }: { app: AppState }) {
       for (const off of offs) off()
     }
   }, [])
+
+  const saveNote = useCallback(async () => note.current?.save(), [])
 
   // Midnight, and the "synced 3 min ago" text.
   useEffect(() => {
@@ -520,6 +523,7 @@ export function Shell({ app }: { app: AppState }) {
                 label={`Search every note (${mod}Shift+F)`}
                 onClick={() => setOverlay({ kind: 'search', q: '' })}
               />
+              <IconButton icon="tag" label="Tags" onClick={() => setOverlay({ kind: 'tags' })} />
               <IconButton icon="note" label={`New note (${mod}N)`} onClick={() => void newNote('')} />
               <IconButton icon="folder" label="New folder" onClick={() => newFolder('')} />
               <IconButton icon="sort" label="Sort files" onClick={sortMenu} />
@@ -675,6 +679,7 @@ export function Shell({ app }: { app: AppState }) {
       )}
       {overlay?.kind === 'search' && (
         <Search
+          save={saveNote}
           initial={overlay.q}
           list={index.list}
           daily={daily}
@@ -691,6 +696,9 @@ export function Shell({ app }: { app: AppState }) {
             open({ path })
           }}
         />
+      )}
+      {overlay?.kind === 'tags' && (
+        <Tags save={saveNote} onPick={(q) => setOverlay({ kind: 'search', q })} onClose={overlayClose} />
       )}
       {overlay?.kind === 'trash' && (
         <Trash

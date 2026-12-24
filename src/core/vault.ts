@@ -7,6 +7,8 @@ import { LinkResolver, parseWikiLinks } from '../shared/links.ts'
 import { basename, dirname, isHidden, isMarkdown, join, normalizePath, titleOf } from '../shared/paths.ts'
 import type { SearchFilter } from '../shared/search.ts'
 import { fold, locate, parseQuery } from '../shared/search.ts'
+import type { FoundTag, TagInfo } from '../shared/tags.ts'
+import { countTags, findTags, isTag, tagIn } from '../shared/tags.ts'
 import type {
   Backlink,
   DeletedInfo,
@@ -141,6 +143,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
     c.wipe(this.keys)
     this.files.clear()
     this.texts.clear()
+    this.tagged.clear()
     this.removeAllListeners()
   }
 
@@ -238,6 +241,25 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
   }
 
   private words = new Map<string, number>()
+  /** Tags in each current note, keyed by object like the texts. */
+  private tagged = new Map<string, FoundTag[]>()
+
+  private tagsIn(blob: string): FoundTag[] {
+    let t = this.tagged.get(blob)
+    if (!t) {
+      t = findTags(this.texts.get(blob) ?? '')
+      this.tagged.set(blob, t)
+    }
+    return t
+  }
+
+  /** Every tag in the vault. */
+  tags(): TagInfo[] {
+    const notes: string[][] = []
+    for (const [path, e] of this.files)
+      if (e.b && isMarkdown(path) && !isHidden(path)) notes.push(this.tagsIn(e.b).map((t) => t.name))
+    return countTags(notes)
+  }
 
   list(): FileInfo[] {
     const out: FileInfo[] = []
@@ -303,6 +325,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
     for (const [p, e] of this.files) if (e.b === blob && isMarkdown(p)) return
     this.texts.delete(blob)
     this.words.delete(blob)
+    this.tagged.delete(blob)
   }
 
   private taken(path: string): boolean {
@@ -459,6 +482,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
       if (refs.has(b)) continue
       this.texts.delete(b)
       this.words.delete(b)
+      this.tagged.delete(b)
       // Whatever can't be removed now goes when the vault is next opened.
       await this.folder.remove(objectKey(b)).catch(() => {})
     }
@@ -538,8 +562,15 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
 
   /** Notes with every word or quoted phrase of the query in them. Daily notes are dated by their day, others by their last change. */
   search(query: string, filter: SearchFilter, daily: DailyNames, limit = SEARCH_LIMIT): SearchHit[] {
-    const terms = parseQuery(query)
-    if (!terms.length) return []
+    const all = parseQuery(query)
+    if (!all.length) return []
+    const terms = all.filter((t) => !isTag(t))
+    const known = this.tags().map((t) => fold(t.name))
+    const wanted = all.filter(isTag).map((t) => {
+      const w = t.slice(1)
+      // Until a whole tag has been typed, every tag that starts that way counts.
+      return known.includes(w) ? (name: string) => tagIn(name, w) : (name: string) => fold(name).startsWith(w)
+    })
     const whole = terms.join(' ')
     const hits: (SearchHit & { rank: number; time: number })[] = []
     for (const [path, e] of this.files) {
@@ -553,14 +584,18 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
       const low = fold(body)
       const title = fold(path.slice(0, -3))
       if (!terms.every((t) => title.includes(t) || low.includes(t))) continue
+      const tags = wanted.length ? this.tagsIn(e.b) : []
+      if (!wanted.every((w) => tags.some((t) => w(t.name)))) continue
+      const marks = tags.filter((t) => wanted.some((w) => w(t.name)))
       const matches: SearchHit['matches'] = []
       let offset = 0
       const lines = body.split('\n')
       const folded = low.split('\n')
       for (let i = 0; i < lines.length && matches.length < 4; i++) {
         const line = lines[i]!
-        const term = [whole, ...terms].find((t) => folded[i]!.includes(t))
-        const at = term && locate(line, term)
+        const term = terms.length ? [whole, ...terms].find((t) => folded[i]!.includes(t)) : undefined
+        const tag = marks.find((t) => t.from >= offset && t.to <= offset + line.length)
+        const at = term ? locate(line, term) : tag && { from: tag.from - offset, to: tag.to - offset }
         if (at) {
           const start = Math.max(0, at.from - 40)
           const lead = start > 0 ? '…' : ''
@@ -574,12 +609,12 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
         }
         offset += line.length + 1
       }
-      const inTitle = terms.every((t) => title.includes(t))
+      const inTitle = terms.length > 0 && terms.every((t) => title.includes(t))
       hits.push({
         path,
         title: inTitle,
         matches,
-        rank: (inTitle ? 2 : 0) + (low.includes(whole) ? 1 : 0),
+        rank: (inTitle ? 2 : 0) + (whole && low.includes(whole) ? 1 : 0),
         time: e.t,
       })
     }

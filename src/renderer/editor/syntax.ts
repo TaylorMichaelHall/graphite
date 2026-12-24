@@ -1,12 +1,47 @@
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags as t } from '@lezer/highlight'
 import type { DelimiterType, MarkdownConfig } from '@lezer/markdown'
+import { FOOTNOTE } from '../../shared/footnotes.ts'
+import { TAG_NAME } from '../../shared/tags.ts'
 
 const highlight: DelimiterType = { resolve: 'Highlight', mark: 'HighlightMark' }
 
-/** Markdown additions Obsidian users expect: [[links]], ==highlights== and #tags. */
+const TAG = new RegExp(`^#${TAG_NAME}`, 'u')
+
+/** Markdown additions Obsidian users expect: [[links]], ==highlights==, #tags and footnotes[^1]. */
 export const journalSyntax: MarkdownConfig = {
-  defineNodes: ['WikiLink', 'WikiMark', 'Highlight', 'HighlightMark', 'Tag'],
+  defineNodes: [
+    'WikiLink',
+    'WikiMark',
+    'Highlight',
+    'HighlightMark',
+    'Tag',
+    'FootnoteRef',
+    'InlineFootnote',
+    'FootnoteMark',
+    { name: 'Footnote', block: true },
+  ],
+  parseBlock: [
+    {
+      name: 'Footnote',
+      before: 'LinkReference',
+      parse(cx, line) {
+        const m = line.indent < line.baseIndent + 4 && line.text.slice(line.pos).match(FOOTNOTE)
+        if (!m) return false
+        const from = cx.lineStart + line.pos
+        const start = from + m[0].length
+        cx.addElement(
+          cx.elt('Footnote', from, cx.lineStart + line.text.length, [
+            cx.elt('FootnoteMark', from, from + m[0].trimEnd().length),
+            ...cx.parser.parseInline(line.text.slice(line.pos + m[0].length), start),
+          ]),
+        )
+        cx.nextLine()
+        return true
+      },
+      endLeaf: (_, line) => FOOTNOTE.test(line.text.slice(line.pos)),
+    },
+  ],
   parseInline: [
     {
       name: 'WikiLink',
@@ -24,6 +59,32 @@ export const journalSyntax: MarkdownConfig = {
       },
     },
     {
+      name: 'FootnoteRef',
+      before: 'Link',
+      parse(cx, next, pos) {
+        if (next !== 91 || cx.char(pos + 1) !== 94) return -1 // [^
+        const m = cx.slice(pos, cx.end).match(/^\[\^[^\]\s]+\]/)
+        return m ? cx.addElement(cx.elt('FootnoteRef', pos, pos + m[0].length)) : -1
+      },
+    },
+    {
+      name: 'InlineFootnote',
+      before: 'Link',
+      parse(cx, next, pos) {
+        if (next !== 94 || cx.char(pos + 1) !== 91) return -1 // ^[
+        const m = cx.slice(pos, cx.end).match(/^\^\[((?:[^[\]]|\[(?:[^[\]]|\[[^[\]]*\])*\])+)\]/)
+        if (!m) return -1
+        const end = pos + m[0].length
+        return cx.addElement(
+          cx.elt('InlineFootnote', pos, end, [
+            cx.elt('FootnoteMark', pos, pos + 2),
+            ...cx.parser.parseInline(m[1]!, pos + 2),
+            cx.elt('FootnoteMark', end - 1, end),
+          ]),
+        )
+      },
+    },
+    {
       name: 'Highlight',
       after: 'Emphasis',
       parse(cx, next, pos) {
@@ -37,7 +98,7 @@ export const journalSyntax: MarkdownConfig = {
       name: 'Tag',
       parse(cx, next, pos) {
         if (next !== 35 || (pos > cx.offset && !/[\s(]/.test(cx.slice(pos - 1, pos)))) return -1
-        const m = cx.slice(pos, cx.end).match(/^#[\p{L}\p{N}_/-]*[\p{L}_][\p{L}\p{N}_/-]*/u)
+        const m = cx.slice(pos, cx.end).match(TAG)
         return m ? cx.addElement(cx.elt('Tag', pos, pos + m[0].length)) : -1
       },
     },

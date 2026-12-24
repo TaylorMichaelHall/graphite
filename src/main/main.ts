@@ -198,6 +198,7 @@ const api: Handlers = {
     const s = open()
     return s.vault.search(q, filter, await s.settings())
   },
+  tags: () => open().vault.tags(),
   backlinks: (p) => open().vault.backlinks(p),
 
   getSettings: () => open().settings(),

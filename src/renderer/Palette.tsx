@@ -4,6 +4,7 @@ import { dateOfDaily, isoDate } from '../shared/daily.ts'
 import { basename, dirname, isHidden, isMarkdown, titleOf } from '../shared/paths.ts'
 import type { SearchFilter } from '../shared/search.ts'
 import { fold, NO_FILTER } from '../shared/search.ts'
+import type { TagInfo } from '../shared/tags.ts'
 import type { FileInfo, SearchHit } from '../shared/types.ts'
 import { SEARCH_LIMIT } from '../shared/types.ts'
 import { api } from './api.ts'
@@ -96,12 +97,15 @@ export function Search({
   initial,
   list,
   daily,
+  save,
   onOpen,
   onClose,
 }: {
   initial: string
   list: FileInfo[]
   daily: DailyNames
+  /** Saves the open note, so what was just typed is found too. */
+  save: () => Promise<void>
   onOpen: (p: string, offset?: number) => void
   onClose: () => void
 }) {
@@ -113,6 +117,7 @@ export function Search({
   useEffect(() => {
     let live = true
     const t = setTimeout(async () => {
+      await save().catch(() => {})
       const r = q.trim() ? await api.search(q, filter).catch(() => []) : []
       if (!live) return
       setHits(r)
@@ -123,7 +128,7 @@ export function Search({
       live = false
       clearTimeout(t)
     }
-  }, [q, filter])
+  }, [q, filter, save])
   const flat: { path: string; m: SearchHit['matches'][number] | null }[] = hits.flatMap((h) =>
     (h.matches.length ? h.matches : [null]).map((m) => ({ path: h.path, m })),
   )
@@ -178,8 +183,68 @@ export function Search({
         )}
         {!ran && (
           <li className="none">
-            Put words in "quotes" to find them together. Daily notes are dated by their day, other notes by when they
-            last changed.
+            Put words in "quotes" to find them together, or type a #tag. Daily notes are dated by their day, other notes
+            by when they last changed.
+          </li>
+        )}
+      </ul>
+    </Modal>
+  )
+}
+
+/** Every tag, to look through or search by. */
+export function Tags({
+  save,
+  onPick,
+  onClose,
+}: {
+  save: () => Promise<void>
+  onPick: (tag: string) => void
+  onClose: () => void
+}) {
+  const [q, setQ] = useState('')
+  const [i, setI] = useState(0)
+  const [tags, setTags] = useState<TagInfo[] | null>(null)
+  useEffect(() => {
+    void save()
+      .catch(() => {})
+      .then(() => api.tags())
+      .then(setTags, () => setTags([]))
+  }, [save])
+  const want = fold(q.trim().replace(/^#/, ''))
+  const shown = (tags ?? []).filter((t) => fold(t.name).includes(want))
+  const choose = (n: number) => shown[n] && onPick(`#${shown[n].name}`)
+  return (
+    <Modal onClose={onClose} className="palette" label="Tags">
+      <Picker
+        q={q}
+        setQ={(v) => {
+          setQ(v)
+          setI(0)
+        }}
+        i={i}
+        setI={setI}
+        count={shown.length}
+        choose={choose}
+        placeholder="Find a tag"
+      />
+      <ul role="listbox" id="picks">
+        {shown.map((t, n) => {
+          const depth = want ? 0 : t.name.split('/').length - 1
+          return (
+            <Option key={t.name} on={n === i} hover={() => setI(n)} pick={() => choose(n)}>
+              <span className="tag-name" style={{ paddingLeft: depth * 18 }}>
+                #{depth ? t.name.slice(t.name.lastIndexOf('/') + 1) : t.name}
+              </span>
+              <small className="tag-count">
+                {t.count.toLocaleString()} note{t.count === 1 ? '' : 's'}
+              </small>
+            </Option>
+          )
+        })}
+        {tags && !shown.length && (
+          <li className="none">
+            {tags.length ? 'No tag like that.' : 'No tags yet. Write #something in a note to tag it.'}
           </li>
         )}
       </ul>

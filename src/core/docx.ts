@@ -4,6 +4,7 @@ import {
   BorderStyle,
   Document,
   ExternalHyperlink,
+  FootnoteReferenceRun,
   HeadingLevel,
   ImageRun,
   LevelFormat,
@@ -36,6 +37,9 @@ const MAX_WIDTH = 600
 export async function asDocx(b: Bundle, measure: Measure): Promise<Uint8Array> {
   const images = new Map<string, ImageRun>()
   const children: (Paragraph | Table)[] = []
+  const footnotes: Record<string, { children: Paragraph[] }> = {}
+  /** Word numbers footnotes through the whole document, markdown from 1 in each note. */
+  let before = 0
   let lists = 0
 
   const picture = async (target: string): Promise<ParagraphChild> => {
@@ -99,6 +103,10 @@ export async function asDocx(b: Bundle, measure: Measure): Promise<Uint8Array> {
         case 'checkbox':
           text(t.meta?.checked ? '☑ ' : '☐ ')
           break
+        case 'footnote_ref':
+          if (t.meta?.subId) text(String(before + Number(t.meta?.id) + 1), { superScript: true })
+          else add(new FootnoteReferenceRun(before + Number(t.meta?.id) + 1))
+          break
         case 'image':
           add(await picture(String(t.meta?.target ?? t.attrGet('src') ?? '')))
           break
@@ -116,7 +124,9 @@ export async function asDocx(b: Bundle, measure: Measure): Promise<Uint8Array> {
 
   for (const [n, d] of b.docs.entries()) {
     children.push(new Paragraph({ text: d.title, heading: HeadingLevel.TITLE, pageBreakBefore: n > 0 }))
-    const tokens = md.parse(body(d.text), { href: () => null, image: (t: string) => t })
+    const all = md.parse(body(d.text), { href: () => null, image: (t: string) => t })
+    const end = all.findIndex((t) => t.type === 'footnote_block_open')
+    const tokens = end < 0 ? all : all.slice(0, end)
     const stack: { ordered: boolean; instance: number }[] = []
     let quote = 0
     let itemStart = false
@@ -170,7 +180,7 @@ export async function asDocx(b: Bundle, measure: Measure): Promise<Uint8Array> {
         }
         children.push(new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } }), new Paragraph({}))
       } else if (t.type === 'inline') {
-        const kids = await inline(t.children ?? [])
+        const kids = await inline(t.children ?? [], t.meta?.title ? { bold: true } : {})
         const list = stack.at(-1)
         const level = Math.min(stack.length - 1, 8)
         const task = t.children?.[0]?.type === 'checkbox'
@@ -190,6 +200,15 @@ export async function asDocx(b: Bundle, measure: Measure): Promise<Uint8Array> {
         itemStart = false
       }
     }
+    let note = 0
+    for (const t of end < 0 ? [] : all.slice(end)) {
+      if (t.type === 'footnote_open') {
+        note = before + Number(t.meta?.id) + 1
+        footnotes[note] = { children: [] }
+      } else if (t.type === 'inline')
+        footnotes[note]!.children.push(new Paragraph({ children: await inline(t.children ?? []) }))
+    }
+    before = note || before
   }
 
   const levels = (make: (i: number) => { format: (typeof LevelFormat)[keyof typeof LevelFormat]; text: string }) =>
@@ -202,6 +221,7 @@ export async function asDocx(b: Bundle, measure: Measure): Promise<Uint8Array> {
   const doc = new Document({
     creator: 'Graphite',
     title: b.name,
+    footnotes,
     numbering: {
       config: [
         { reference: 'numbers', levels: levels((i) => ({ format: LevelFormat.DECIMAL, text: `%${i + 1}.` })) },

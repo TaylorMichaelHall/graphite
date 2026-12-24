@@ -279,6 +279,160 @@ async function editing() {
   await d.close()
 }
 
+const MARKED = `---
+tags: [garden, work/ideas]
+---
+Some text with a footnote[^1], another[^why], a missing one[^gone] and one written here^[Like *this*].
+
+> [!tip] Water in the **morning**
+> The soil keeps more of it.
+>
+> - less is lost
+> - see [[Marked]]
+
+> [!warning]- Closed to begin with
+> The hidden part.
+>
+> More that is hidden.
+
+> [!example]
+> No title of its own.
+>
+> > [!bug] One inside another
+> > Deeper still.
+
+> An ordinary quote
+
+A line about #work/ideas and \`#not-a-tag\`.
+
+[^1]: The first note.
+[^why]: Because it was **raining**.
+
+The end`
+
+async function marking() {
+  const d = await launch('marking')
+  const { page } = d
+  await create(d)
+  await call(page, 'createNote', 'Marked.md', MARKED)
+  await call(page, 'createNote', 'Shop.md', 'the #workshop floor')
+  await call(page, 'createNote', 'Plan.md', 'a #work day, #errands')
+  await page.waitForTimeout(150)
+  await openNote(page, 'Marked')
+  const line = (t) => page.locator('.cm-line', { hasText: t })
+  const shown = () => page.innerText('.cm-content')
+  const cursor = () =>
+    page.evaluate(() => {
+      const c = document.querySelector('.cm-content')
+      const { state } = (c.cmTile ?? c.cmView).view
+      return state.doc.lineAt(state.selection.main.head).text
+    })
+
+  // Callouts are drawn in place of what was typed.
+  await line('The end').click()
+  await page.waitForSelector('.cm-callout-head')
+  for (const raw of ['[!', '[^', '^[', '> ', '**']) assert(!(await shown()).includes(raw), `“${raw}” should be hidden`)
+  assert((await shown()).includes('Example'), 'a callout without a title is named after its type')
+  assert.equal(await page.locator('.cm-callout.first').count(), 3)
+  await shot(page, 'marked')
+
+  // Closed ones open and close without changing the note.
+  assert(!(await shown()).includes('hidden part'))
+  const fold = page.locator('.cm-callout-head button')
+  await fold.click()
+  await until('opened', async () => (await shown()).includes('More that is hidden'))
+  await line('hidden part').click()
+  await fold.click()
+  await until('closed', async () => !(await shown()).includes('hidden part'))
+  await fold.click()
+  await until('opened again', async () => (await shown()).includes('hidden part'))
+  await fold.click()
+  await until('closed again', async () => !(await shown()).includes('hidden part'))
+  assert.equal(await editorText(page), MARKED)
+  await line('Water in the').click()
+  assert((await shown()).includes('[!tip]'), 'the type shows while its line is edited')
+
+  // Footnotes lead to each other.
+  await line('The end').click()
+  assert.equal(await page.locator('.cm-footnote-ref.unresolved').count(), 1)
+  await page.locator('[data-note=why]').click()
+  assert.equal(await cursor(), '[^why]: Because it was **raining**.')
+  await line('The end').click()
+  await page.locator('[data-ref=why]').click()
+  assert.match(await cursor(), /^Some text/)
+
+  // Tags are offered while typing. Enter still ends the line unless one was chosen.
+  const popup = page.locator('.cm-tooltip-autocomplete')
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type('\n#errands')
+  await page.waitForTimeout(400)
+  assert.equal(await popup.count(), 0, 'nothing is offered for a tag that is already whole')
+  await page.keyboard.type(' #wo')
+  await until('half a tag saved', async () => (await text(page, 'Marked.md')).endsWith(' #wo'))
+  await page.keyboard.type('r')
+  await popup.waitFor()
+  await shot(page, 'tag-complete')
+  await page.waitForTimeout(100)
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('#err')
+  await popup.waitFor()
+  await page.waitForTimeout(100)
+  await page.keyboard.press('Tab')
+  await page.keyboard.type(' #wor')
+  await popup.waitFor()
+  await page.waitForTimeout(100)
+  await page.keyboard.press('ArrowDown')
+  const second = await page.locator('.cm-tooltip-autocomplete [aria-selected] .cm-completionLabel').innerText()
+  await page.keyboard.press('Enter')
+  assert.equal(await editorText(page), `${MARKED}\n#errands #wor\n#errands #${second}`)
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('> [!dan')
+  await popup.waitFor()
+  await page.waitForTimeout(100)
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Hot')
+  assert.match(await editorText(page), /\n> \[!danger\] Hot$/)
+  await page.keyboard.press('Control+z')
+
+  // The tag list leads to a search for exactly that tag.
+  await page.click('button[aria-label="Tags"]')
+  await page.waitForSelector('.tag-name')
+  const list = (await page.locator('.palette [role=option]').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim())
+  assert(
+    list.includes('#work 2 notes') && list.includes('#ideas 1 note') && list.includes('#workshop 1 note'),
+    list.join(),
+  )
+  assert(!list.some((t) => t.startsWith('#wo ')), 'what was just typed counts, not what it was before')
+  await shot(page, 'tags')
+  await page.keyboard.type('garden')
+  await page.keyboard.press('Enter')
+  await until('one result', async () => (await page.locator('.snippet mark').count()) > 0)
+  assert.equal(await page.inputValue('.palette input'), '#garden')
+  await page.fill('.palette input', '#work')
+  await until('only that tag, and those under it', async () => {
+    const lines = await page.locator('.palette [role=option]').allInnerTexts()
+    return (
+      lines.includes('a #work day, #errands') &&
+      lines.includes('tags: [garden, work/ideas]') &&
+      !lines.join().includes('shop')
+    )
+  })
+  await shot(page, 'tag-search')
+  await page.keyboard.press('Escape')
+  await page.locator('.cm-props .cm-tag', { hasText: 'garden' }).click()
+  await until('searching from a property', async () => (await page.inputValue('.palette input')) === '#garden')
+  await page.keyboard.press('Escape')
+
+  await call(page, 'setSettings', { theme: 'dark' })
+  await line('The end').click()
+  await page.locator('.cm-scroller').evaluate((e) => e.scrollTo(0, 0))
+  await page.waitForTimeout(200)
+  await shot(page, 'marked-dark')
+  assert.deepEqual(d.errors, [])
+  await d.close()
+}
+
 async function secrecy() {
   const d = await launch('secrecy')
   const { page } = d
@@ -817,20 +971,23 @@ async function organizing() {
   await d.close()
 }
 
-const all = { editing, organizing, secrecy, exporting, ...(process.env.S3_ENDPOINT ? { syncing } : {}) }
+const all = { editing, marking, organizing, secrecy, exporting, ...(process.env.S3_ENDPOINT ? { syncing } : {}) }
 if (!process.env.S3_ENDPOINT) console.log('Skipping sync: S3_ENDPOINT isn’t set.')
+const only = process.env.ONLY?.split(',')
 const results = await Promise.all(
-  Object.entries(all).map(async ([name, fn]) => {
-    const t = Date.now()
-    try {
-      await fn()
-      console.log(`✓ ${name} (${((Date.now() - t) / 1000).toFixed(1)}s)`)
-      return true
-    } catch (e) {
-      console.log(`✗ ${name}\n${e.stack}`)
-      return false
-    }
-  }),
+  Object.entries(all)
+    .filter(([name]) => !only || only.includes(name))
+    .map(async ([name, fn]) => {
+      const t = Date.now()
+      try {
+        await fn()
+        console.log(`✓ ${name} (${((Date.now() - t) / 1000).toFixed(1)}s)`)
+        return true
+      } catch (e) {
+        console.log(`✗ ${name}\n${e.stack}`)
+        return false
+      }
+    }),
 )
 await cleanup()
 process.exit(results.every(Boolean) ? 0 : 1)

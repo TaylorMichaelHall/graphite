@@ -1,4 +1,5 @@
 import type { SearchFilter } from './search.ts'
+import type { TagInfo } from './tags.ts'
 import type {
   AppState,
   Backlink,
@@ -53,6 +54,7 @@ export interface Api {
   /** Deletes files in the trash for good. */
   erase(paths: string[]): void
   search(query: string, filter: SearchFilter): SearchHit[]
+  tags(): TagInfo[]
   backlinks(path: string): Backlink[]
 
   getSettings(): Settings

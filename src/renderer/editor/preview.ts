@@ -1,11 +1,16 @@
 import { syntaxTree } from '@codemirror/language'
-import type { EditorState, Extension, Range } from '@codemirror/state'
+import type { EditorState, Extension, Range, Text } from '@codemirror/state'
 import { Facet, StateEffect, StateField } from '@codemirror/state'
 import type { DecorationSet, ViewUpdate } from '@codemirror/view'
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view'
 import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common'
+import type { Callout } from '../../shared/callouts.ts'
+import { parseCallout } from '../../shared/callouts.ts'
+import type { Footnotes } from '../../shared/footnotes.ts'
+import { findFootnotes } from '../../shared/footnotes.ts'
 import { parseWikiLinks } from '../../shared/links.ts'
 import { isImage } from '../../shared/paths.ts'
+import { findTags } from '../../shared/tags.ts'
 
 export interface PreviewHost {
   resolve(target: string): string | null
@@ -43,6 +48,122 @@ function frontmatterEnd(s: EditorState): number {
     if (l.text === '---') return l.to
   }
   return 0
+}
+
+// ---- callouts
+
+/** A quote whose first line is [!type]. */
+interface Box extends Callout {
+  /** Where the [ is. */
+  at: number
+  /** The end of the first line. */
+  head: number
+  end: number
+}
+
+function boxAt(s: EditorState, quote: SyntaxNode): Box | null {
+  const line = s.doc.lineAt(quote.from)
+  const text = s.sliceDoc(quote.from, line.to)
+  const skip = text.match(/^>[ \t]?/)?.[0].length ?? 0
+  const c = parseCallout(text.slice(skip))
+  return c && { ...c, at: quote.from + skip, head: line.to, end: s.doc.lineAt(quote.to).to }
+}
+
+const flip = StateEffect.define<number>({ map: (at, changes) => changes.mapPos(at, 1) })
+/** Callouts opened or closed by hand, by position. Only for show: the note isn't changed. */
+const flipped = StateField.define<number[]>({
+  create: () => [],
+  update(v, tr) {
+    if (tr.docChanged && v.length) v = v.map((at) => tr.changes.mapPos(at, 1))
+    for (const e of tr.effects)
+      if (e.is(flip)) v = v.includes(e.value) ? v.filter((x) => x !== e.value) : [...v, e.value]
+    return v
+  },
+})
+const stays = (s: EditorState, b: Box) => !b.fold || (b.fold === '+') !== s.field(flipped).includes(b.at)
+/** Closed callouts open while the cursor is inside. */
+const isOpen = (s: EditorState, b: Box) => stays(s, b) || (b.end > b.head && touches(s, b.head + 1, b.end))
+
+const ICONS: Record<Callout['icon'], string> = {
+  pencil: 'M3 13l.6-2.9L10.8 3l2.2 2.2-7.1 7.2L3 13Z',
+  lines: 'M3 4.5h10M3 8h10M3 11.5h6',
+  info: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12ZM8 7.5V11M8 5h.01',
+  check: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12ZM5.5 8.2 7.3 10l3.2-3.8',
+  bulb: 'M6 11.5h4M6.5 14h3M6 11.5c0-1.6-2-2.2-2-4.7a4 4 0 0 1 8 0c0 2.500-2 3.100-2 4.700',
+  question:
+    'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12ZM6.300 6.300a1.700 1.700 0 1 1 2.500 1.500c-.6.300-.8.600-.8 1.200M8 11h.01',
+  warning: 'M8 2.500 14 13H2L8 2.500ZM8 6.500V9.500M8 11.300h.01',
+  cross: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12ZM6 6l4 4M10 6l-4 4',
+  quote: 'M6.500 5C4.500 5.500 3.500 7 3.500 9v2h3V8.500h-1.500M12.500 5c-2 .5-3 2-3 4v2h3V8.500H11',
+}
+function svg(d: string): SVGElement {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  el.setAttribute('viewBox', '0 0 16 16')
+  el.setAttribute('aria-hidden', 'true')
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  path.setAttribute('d', d)
+  el.append(path)
+  return el
+}
+
+/** Stands in for [!type] at the top of a callout. */
+class BoxHead extends WidgetType {
+  constructor(
+    readonly box: Box,
+    readonly open: boolean,
+  ) {
+    super()
+  }
+  override eq(o: BoxHead) {
+    const same = (['type', 'fold'] as const).every((k) => o.box[k] === this.box[k])
+    return same && !o.box.title === !this.box.title && o.open === this.open
+  }
+  toDOM(view: EditorView) {
+    const el = document.createElement('span')
+    el.className = `cm-callout-head c-${this.box.color}`
+    el.append(svg(ICONS[this.box.icon]))
+    if (!this.box.title) el.append(this.box.name)
+    if (!this.box.fold) return el
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = this.open ? 'open' : ''
+    button.title = this.open ? 'Close' : 'Open'
+    button.setAttribute('aria-label', button.title)
+    button.setAttribute('aria-expanded', String(this.open))
+    button.append(svg('M6 3l5 5-5 5'))
+    button.onmousedown = (e) => e.preventDefault()
+    button.onclick = () => {
+      const s = view.state
+      let n: SyntaxNode | null = syntaxTree(s).resolveInner(view.posAtDOM(el), 1)
+      while (n && n.name !== 'Blockquote') n = n.parent
+      const box = n && boxAt(s, n)
+      if (!box) return
+      // Closing it with the cursor inside would open it again, so that goes to the line after, or before.
+      const inside = isOpen(s, box) && touches(s, box.head + 1, box.end)
+      const out = box.end < s.doc.length ? box.end + 1 : Math.max(0, s.doc.lineAt(box.at).from - 1)
+      view.dispatch({
+        effects: inside && !stays(s, box) ? [] : flip.of(box.at),
+        ...(inside ? { selection: { anchor: out } } : {}),
+      })
+    }
+    el.append(button)
+    return el
+  }
+  override ignoreEvent(e: Event) {
+    return !!(e.target as HTMLElement).closest?.('button')
+  }
+}
+
+// ---- footnotes
+
+const footnoteCache = new WeakMap<Text, Footnotes>()
+function footnotes(doc: Text): Footnotes {
+  let f = footnoteCache.get(doc)
+  if (!f) {
+    f = findFootnotes(doc.toString())
+    footnoteCache.set(doc, f)
+  }
+  return f
 }
 
 class Bullet extends WidgetType {
@@ -225,10 +346,17 @@ class Table extends WidgetType {
   }
 }
 
-function buildTables(s: EditorState): DecorationSet {
+/** What takes the place of whole lines: tables, and the insides of closed callouts. */
+function buildBlocks(s: EditorState): DecorationSet {
   const out: Range<Decoration>[] = []
   syntaxTree(s).iterate({
     enter(n) {
+      if (n.name === 'Blockquote') {
+        const box = boxAt(s, n.node)
+        if (!box || box.end <= box.head || isOpen(s, box)) return
+        out.push(Decoration.replace({}).range(box.head, box.end))
+        return false
+      }
       if (n.name !== 'Table') return !/^(Paragraph|FencedCode|ATXHeading\d|HTMLBlock)$/.test(n.name)
       const from = s.doc.lineAt(n.from)
       const to = s.doc.lineAt(n.to)
@@ -242,15 +370,15 @@ function buildTables(s: EditorState): DecorationSet {
   return Decoration.set(out)
 }
 
-const tables = StateField.define<DecorationSet>({
-  create: buildTables,
+const blocks = StateField.define<DecorationSet>({
+  create: buildBlocks,
   update(v, tr) {
     const stale =
       tr.docChanged ||
       tr.selection ||
-      tr.effects.some((e) => e.is(setFocus) || e.is(refreshPreview)) ||
+      tr.effects.some((e) => e.is(setFocus) || e.is(refreshPreview) || e.is(flip)) ||
       syntaxTree(tr.startState) !== syntaxTree(tr.state)
-    return stale ? buildTables(tr.state) : v
+    return stale ? buildBlocks(tr.state) : v
   },
   provide: (f) => EditorView.decorations.from(f),
 })
@@ -277,6 +405,8 @@ function build(view: EditorView): DecorationSet {
     const last = s.doc.lineAt(fm).number
     for (let i = 1; i <= last; i++)
       addLine(s.doc.line(i).from, 'cm-props', ...(i === 1 ? ['first'] : i === last ? ['last'] : []))
+    for (const t of findTags(s.sliceDoc(0, fm)))
+      out.push(mark('cm-tag', { 'data-tag': `#${t.name}` }).range(t.from, t.to))
   }
 
   const eachLine = (
@@ -396,9 +526,61 @@ function build(view: EditorView): DecorationSet {
       case 'Escape':
         if (!active) out.push(hide.range(from, from + 1))
         return
-      case 'Blockquote':
-        eachLine(from, to, (l) => addLine(l.from, 'cm-quote'))
+      case 'Blockquote': {
+        const box = boxAt(s, ref.node)
+        if (!box) {
+          eachLine(from, to, (l) => addLine(l.from, 'cm-quote'))
+          return
+        }
+        const open = isOpen(s, box)
+        // One inside another keeps the outer box, with a heading of its own.
+        let inner = false
+        for (let p = ref.node.parent; p; p = p.parent) if (p.name === 'Blockquote' && boxAt(s, p)) inner = true
+        if (!inner)
+          eachLine(from, to, (l, i, last) =>
+            addLine(
+              l.from,
+              'cm-callout',
+              `c-${box.color}`,
+              ...(i === 0 ? ['first'] : []),
+              ...(last || (i === 0 && !open) ? ['last'] : []),
+            ),
+          )
+        const title = Math.min(box.at + box.length, box.head)
+        if (touches(s, s.doc.lineAt(from).from, box.head)) out.push(mark('cm-syntax').range(box.at, title))
+        else out.push(Decoration.replace({ widget: new BoxHead(box, open) }).range(box.at, title))
+        if (title < box.head) out.push(mark(`cm-callout-title c-${box.color}`).range(title, box.head))
         return
+      }
+      case 'FootnoteRef': {
+        const label = s.sliceDoc(from + 2, to - 1)
+        const note = footnotes(s.doc).notes.get(label.toLowerCase())
+        out.push(
+          mark(`cm-footnote-ref${note ? '' : ' unresolved'}`, {
+            'data-note': label,
+            title: note ? note.text : 'This footnote hasn’t been written',
+          }).range(from, to),
+        )
+        if (!active) out.push(hide.range(from, from + 2), hide.range(to - 1, to))
+        return false
+      }
+      case 'InlineFootnote':
+        out.push(mark('cm-footnote-inline').range(from, to))
+        if (!active) hideMarks(ref.node, 'FootnoteMark')
+        return
+      case 'Footnote': {
+        const line = s.doc.lineAt(from)
+        addLine(line.from, 'cm-footnote')
+        const label = ref.node.getChild('FootnoteMark')!
+        out.push(
+          mark('cm-footnote-ref', { 'data-ref': s.sliceDoc(from + 2, label.to - 2), title: 'Back to the text' }).range(
+            label.from,
+            label.to,
+          ),
+        )
+        if (!touches(s, line.from, line.to)) out.push(hide.range(from, from + 2), hide.range(label.to - 2, label.to))
+        return
+      }
       case 'QuoteMark': {
         const line = s.doc.lineAt(from)
         if (touches(s, line.from, line.to)) out.push(mark('cm-syntax').range(from, to))
@@ -496,7 +678,9 @@ const preview = ViewPlugin.fromClass(
       window.addEventListener('mouseup', this.release)
     }
     update(u: ViewUpdate) {
-      const refreshed = u.transactions.some((t) => t.effects.some((e) => e.is(refreshPreview) || e.is(setFocus)))
+      const refreshed = u.transactions.some((t) =>
+        t.effects.some((e) => e.is(refreshPreview) || e.is(setFocus) || e.is(flip)),
+      )
       if (
         u.docChanged ||
         u.viewportChanged ||
@@ -515,13 +699,26 @@ const preview = ViewPlugin.fromClass(
     eventHandlers: {
       mousedown(e, view) {
         if (e.button !== 0) return
-        const el = (e.target as HTMLElement).closest<HTMLElement>('[data-target],[data-url],[data-tag]')
+        const el = (e.target as HTMLElement).closest<HTMLElement>(
+          '[data-target],[data-url],[data-tag],[data-note],[data-ref]',
+        )
         if (el && !e.shiftKey) {
           const editing = el.matches('.cm-line *') && isBeingEdited(view, el)
           if (!editing || e.ctrlKey || e.metaKey) {
             e.preventDefault()
             const host = view.state.facet(previewHost)
-            if (el.dataset.url) host.openUrl(el.dataset.url)
+            if (el.dataset.note || el.dataset.ref) {
+              const f = footnotes(view.state.doc)
+              const { note, ref } = el.dataset
+              const to = note ? f.notes.get(note.toLowerCase())?.from : f.refs.get(ref!.toLowerCase())
+              if (to !== undefined) {
+                // Past the label, so the note itself is what's being edited.
+                const line = view.state.doc.lineAt(to)
+                const end = note ? line.to : to + ref!.length + 3
+                view.dispatch({ selection: { anchor: end }, effects: EditorView.scrollIntoView(end, { y: 'center' }) })
+                view.focus()
+              }
+            } else if (el.dataset.url) host.openUrl(el.dataset.url)
             else if (el.dataset.tag) host.openTag(el.dataset.tag)
             else host.openLink(el.dataset.target ?? '', el.dataset.heading ?? '')
             return true
@@ -540,4 +737,4 @@ function isBeingEdited(view: EditorView, el: HTMLElement): boolean {
   return touches(view.state, from, to)
 }
 
-export const livePreview: Extension = [focused, tables, preview]
+export const livePreview: Extension = [focused, flipped, blocks, preview]

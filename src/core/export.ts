@@ -3,9 +3,10 @@ import type { Zippable } from 'fflate'
 import { strToU8, zipSync } from 'fflate'
 import { LinkResolver, parseWikiLinks } from '../shared/links.ts'
 import { basename, dirname, isHidden, isImage, isMarkdown, join, titleOf } from '../shared/paths.ts'
+import { findTags } from '../shared/tags.ts'
 import type { ExportScope } from '../shared/types.ts'
 import type { RenderEnv } from './markdown.ts'
-import { body, plainLinks, slug, toHtml } from './markdown.ts'
+import { plainLinks, slug, toHtml } from './markdown.ts'
 import type { Item } from './sevenzip.ts'
 import type { Vault } from './vault.ts'
 
@@ -103,6 +104,9 @@ blockquote { margin: 1em 0; padding-left: 1em; border-left: 3px solid #d0d7db; }
 code, pre { font-family: ui-monospace, monospace; font-size: .92em; background: #eef1f2; border-radius: 4px; } code { padding: .1em .3em; }
 pre { padding: .8em 1em; overflow: auto; white-space: pre-wrap; } pre code { padding: 0; font-size: 1em; }
 table { border-collapse: collapse; } th, td { border: 1px solid #d0d7db; padding: .3em .7em; text-align: left; }
+.callout { margin: 1em 0; padding: .7em 1em; border-radius: 6px; --c: #2f7de0; background: color-mix(in srgb, var(--c) 9%, transparent); border-left: 3px solid var(--c); } .callout > :last-child { margin-bottom: 0; }
+.callout-title { font-weight: 650; margin: 0; } summary { cursor: pointer; } .callout.teal { --c: #109b92; } .callout.green { --c: #2d9d57; } .callout.orange { --c: #d97a16; } .callout.red { --c: #d64545; } .callout.purple { --c: #8a5cd6; } .callout.gray { --c: #7c858b; }
+.footnotes { font-size: .9em; } .footnotes-sep { margin-top: 3em; } .footnote-ref a, .footnote-backref { text-decoration: none; }
 hr { border: 0; border-top: 1px solid #d0d7db; margin: 2em 0; } li.task { list-style: none; margin-left: -1.4em; }
 nav ul { list-style: none; padding-left: 1.1em; } nav > ul { padding: 0; }`
 const DARK = `@media (prefers-color-scheme: dark) { body { background: #22272b; color: #dbe1e5; } a { color: #7cc7a9; } code, pre { background: #1a1e21; } th, td, hr, blockquote { border-color: #394147; } mark { background: #6b5f1c; color: inherit; } }`
@@ -182,6 +186,7 @@ export async function asOnePage(
   const parts = b.docs.map((d) => {
     const inner = toHtml(d.text, {
       idPrefix: `${id.get(d.path)}-`,
+      unfold: print,
       href: (t, h) => {
         const p = t ? b.links.resolve(t) : d.path
         return p && id.has(p) ? `#${id.get(p)}${h ? `-${slug(h)}` : ''}` : null
@@ -208,11 +213,7 @@ export function asJson(b: Bundle): string {
         path: d.path,
         title: d.title,
         modified: new Date(d.time).toISOString(),
-        tags: [
-          ...new Set(
-            [...body(d.text).matchAll(/(?<=^|[\s(])#([\p{L}\p{N}_/-]*[\p{L}_][\p{L}\p{N}_/-]*)/gmu)].map((m) => m[1]!),
-          ),
-        ],
+        tags: [...new Set(findTags(d.text).map((t) => t.name))],
         links: [
           ...new Set(parseWikiLinks(d.text).map((l) => (l.target ? (b.links.resolve(l.target) ?? l.target) : d.path))),
         ],
