@@ -1,4 +1,4 @@
-import { basename, checkName, isMarkdown, join } from './paths.ts'
+import { basename, checkName, dirname, isMarkdown, join } from './paths.ts'
 
 /** Where daily notes live and how they're named. */
 export interface DailyNames {
@@ -130,23 +130,43 @@ export const cleanFolder = (folder: string) =>
 export const dailyPath = (n: DailyNames, d: Date): string =>
   join(cleanFolder(n.dailyFolder), `${lookup(n.dailyFormat).write(d)}.md`)
 
-/** The date of a daily note, or null if the path isn't one. */
+/** Reads a day from a file name alone. Null if the format's last part doesn't say which day it is. */
+function readLast(format: string, name: string): Date | null {
+  const last = basename(format)
+  return isFormat(last) ? lookup(last).read(name) : null
+}
+
+/** The date of a daily note, or null if the path isn't one. Days can be filed in subfolders, such as one per year. */
 export function dateOfDaily(n: DailyNames, path: string): Date | null {
   const folder = cleanFolder(n.dailyFolder)
   if (!isMarkdown(path) || (folder && !path.startsWith(folder + '/'))) return null
-  const d = lookup(n.dailyFormat).read(path.slice(folder ? folder.length + 1 : 0, -3))
-  return d && dailyPath(n, d) === path ? d : null
+  const rest = path.slice(folder ? folder.length + 1 : 0, -3)
+  const exact = lookup(n.dailyFormat).read(rest)
+  if (exact) return exact
+  const d = readLast(n.dailyFormat, basename(rest))
+  // When days live at the top of the vault, dated files in other folders are other things.
+  if (d && !folder && rest.includes('/') && rest.split('/')[0] !== String(d.getFullYear())) return null
+  return d
+}
+
+/** Where each written day is, by its YYYY-MM-DD date. The usual place wins if a day is there twice. */
+export function dailyFiles(paths: string[], n: DailyNames): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const p of paths) {
+    const d = dateOfDaily(n, p)
+    if (d && (!out.has(isoDate(d)) || p === dailyPath(n, d))) out.set(isoDate(d), p)
+  }
+  return out
 }
 
 /** The day a link or typed name means: in the chosen format, by its last part alone, or as YYYY-MM-DD. */
 export function dayNamed(n: DailyNames, name: string): Date | null {
   const whole = lookup(n.dailyFormat).read(name) ?? lookup(ISO).read(name)
   if (whole || !n.dailyFormat.includes('/') || name.includes('/')) return whole
-  const last = basename(n.dailyFormat)
-  return isFormat(last) ? lookup(last).read(name) : null
+  return readLast(n.dailyFormat, name)
 }
 
-/** The renames that bring existing daily notes to a new format. Notes whose new name is taken stay put. */
+/** The renames that bring existing daily notes to a new format. Notes filed in subfolders stay in them, and notes whose new name is taken stay put. */
 export function planFormat(
   paths: string[],
   n: DailyNames,
@@ -155,8 +175,11 @@ export function planFormat(
   const next = { ...n, dailyFormat: format }
   let moves = paths.flatMap((p): [string, string][] => {
     const d = dateOfDaily(n, p)
-    const to = d && dailyPath(next, d)
-    return to && to !== p ? [[p, to]] : []
+    if (!d) return []
+    const usual = dailyPath(next, d)
+    const filed = p !== dailyPath(n, d) && isFormat(basename(format))
+    const to = filed ? join(dirname(p), basename(usual)) : usual
+    return to !== p ? [[p, to]] : []
   })
   const blocked: string[] = []
   for (;;) {

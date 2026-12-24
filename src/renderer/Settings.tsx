@@ -4,18 +4,16 @@ import { DAILY_FORMATS, dailyPath, parseFormat } from '../shared/daily.ts'
 import type { DeviceInfo, Settings as S, S3Config, SyncStatus } from '../shared/types.ts'
 import { Appearance } from './Appearance.tsx'
 import { api, on } from './api.ts'
-import { Deleted } from './History.tsx'
 import { emptyS3, S3Fields } from './S3Fields.tsx'
 import { ago, ask, bytes, Modal } from './ui.tsx'
 
-export type Tab = 'appearance' | 'writing' | 'daily' | 'sync' | 'vault' | 'deleted'
+export type Tab = 'appearance' | 'writing' | 'daily' | 'sync' | 'vault'
 const TABS: [Tab, string][] = [
   ['appearance', 'Appearance'],
   ['writing', 'Writing'],
   ['daily', 'Daily notes'],
   ['sync', 'Sync'],
   ['vault', 'Vault'],
-  ['deleted', 'Deleted notes'],
 ]
 
 interface Props {
@@ -50,7 +48,6 @@ export function Settings(p: Props) {
         {p.tab === 'daily' && <Daily {...p} />}
         {p.tab === 'sync' && <Sync {...p} />}
         {p.tab === 'vault' && <VaultPane {...p} />}
-        {p.tab === 'deleted' && <Deleted onRestored={() => {}} />}
         <div className="actions">
           <button onClick={p.onClose}>Done</button>
         </div>

@@ -17,7 +17,7 @@ import * as c from './crypto.ts'
 import { mergeJson, mergeText } from './merge.ts'
 import { deviceKey, deviceOfKey, Folder, HEADER_KEY, objectKey, objectOfKey } from './store.ts'
 import type { Entry, Version } from './versions.ts'
-import { bump, commonBase, compare, joinVV, pin, strip, thin } from './versions.ts'
+import { bump, commonBase, compare, joinVV, pin, strip, thin, unpurged } from './versions.ts'
 
 const zip = promisify(gzip)
 const unzip = promisify(gunzip)
@@ -277,6 +277,8 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
       d: this.deviceId,
       s: size,
       h,
+      // Versions moved in from another path may be older than what was erased here, so forget that mark.
+      ...(old?.p && !extra.h ? { p: old.p } : {}),
     }
   }
 
@@ -381,9 +383,81 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
   remove(paths: string[]): Promise<void> {
     return this.run(async () => {
       const updates = new Map<string, Entry>()
-      for (const p of paths) if (this.exists(p)) updates.set(p, this.next(p, null, 0))
+      // One time for all of them, so they stay together in the trash.
+      const t = this.now()
+      const blobs: string[] = []
+      for (const p of paths) {
+        const b = this.files.get(p)?.b
+        if (!b) continue
+        updates.set(p, { ...this.next(p, null, 0), t })
+        blobs.push(b)
+      }
+      await this.commit(updates)
+      for (const b of blobs) this.forget(b)
+    })
+  }
+
+  /** Puts deleted files back where they were. */
+  undelete(paths: string[]): Promise<void> {
+    return this.run(async () => {
+      const updates = new Map<string, Entry>()
+      for (const p of paths) {
+        const e = this.files.get(p)
+        const last = e?.h.at(-1)
+        if (!e || e.b || !last?.b) continue
+        if (this.taken(p)) throw new Error(`“${p}” already exists.`)
+        const next = this.next(p, last.b, last.s)
+        // The writing hasn't changed, so neither does its date.
+        updates.set(p, { ...next, t: last.t, h: next.h.filter((x) => x.b !== last.b || x.t < last.t) })
+      }
+      for (const e of updates.values()) if (e.b) await this.warm(e.b, updates)
       await this.commit(updates)
     })
+  }
+
+  /**
+   * Deletes files in the trash for good, with their history. Other devices do the
+   * same when they sync. Anything that isn't in the trash is left alone.
+   */
+  erase(paths: string[]): Promise<void> {
+    return this.run(async () => {
+      const gone = new Set(paths.filter((p) => this.files.get(p)?.b === null && !this.files.get(p)!.m))
+      const updates = new Map<string, Entry>()
+      const blobs: string[] = []
+      for (const [path, e] of this.files) {
+        // Names it had before a rename remember its text too.
+        if (e.b !== null || !gone.has(this.lastName(path))) continue
+        for (const x of e.h) if (x.b) blobs.push(x.b)
+        const { h: _, ...kept } = this.next(path, null, 0)
+        const p = e.h.reduce((v, x) => joinVV(v, x.v), joinVV(e.p ?? {}, e.v))
+        updates.set(path, { ...kept, t: e.t, h: [], p, ...(e.m ? { m: e.m } : {}) })
+      }
+      await this.commit(updates)
+      await this.drop(blobs)
+    })
+  }
+
+  /** The end of a chain of renames. */
+  private lastName(path: string): string {
+    for (let hops = 0; hops < 20; hops++) {
+      const e = this.files.get(path)
+      if (e?.b || !e?.m) break
+      path = e.m
+    }
+    return path
+  }
+
+  /** Removes stored versions that nothing refers to any more. */
+  private async drop(blobs: string[]) {
+    if (!blobs.length) return
+    const refs = Vault.refs(this.files)
+    for (const b of new Set(blobs)) {
+      if (refs.has(b)) continue
+      this.texts.delete(b)
+      this.words.delete(b)
+      // Whatever can't be removed now goes when the vault is next opened.
+      await this.folder.remove(objectKey(b)).catch(() => {})
+    }
   }
 
   /** Renames files and rewrites the links that point at them, in one step. */
@@ -445,7 +519,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
       const last = e.h.at(-1)
       if (e.b === null && !e.m && last?.b && !isHidden(path)) out.push({ path, blob: last.b, time: e.t })
     }
-    return out.sort((a, b) => b.time - a.time)
+    return out.sort((a, b) => b.time - a.time || (a.path < b.path ? -1 : 1))
   }
 
   restore(path: string, blob: string): Promise<void> {
@@ -528,7 +602,8 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
   async describe(): Promise<StoredFile[]> {
     const what = new Map<string, string>()
     for (const [p, e] of this.files) {
-      for (const x of e.h) if (x.b && !what.has(x.b)) what.set(x.b, `Earlier version of ${p}`)
+      for (const x of e.h)
+        if (x.b && !what.has(x.b)) what.set(x.b, e.b || e.m ? `Earlier version of ${p}` : `In the trash: ${p}`)
     }
     for (const [p, e] of this.files) if (e.b) what.set(e.b, p)
     return (await this.folder.list()).map(({ key, size }) => {
@@ -596,7 +671,8 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
       const order = mine && compare(e.v, mine.v)
       if (order === 'before' || (order === 'equal' && mine!.b === e.b)) continue
       if (e.b) want.add(e.b)
-      for (const x of e.h) if (x.b) want.add(x.b)
+      const purged = order === 'concurrent' ? joinVV(mine!.p ?? {}, e.p ?? {}) : e.p
+      for (const x of unpurged(e.h, purged)) if (x.b) want.add(x.b)
     }
     const out: string[] = []
     for (const id of want) if (!(await this.folder.has(objectKey(id)))) out.push(id)
@@ -614,6 +690,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
   merge(m: Manifest): Promise<string[]> {
     return this.run(async () => {
       const updates = new Map<string, Entry>()
+      const erased: string[] = []
       for (const [path, theirs] of m.files) {
         const mine = updates.get(path) ?? this.files.get(path)
         if (theirs.b && !(await this.folder.has(objectKey(theirs.b)))) continue
@@ -624,8 +701,9 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
         let order = compare(mine.v, theirs.v)
         if (order === 'equal' && mine.b !== theirs.b) order = 'concurrent'
         if (order === 'equal' || order === 'after') continue
-        const h = thin(await this.available([...mine.h, ...theirs.h, strip(mine)]), this.deviceId)
+        if (theirs.p) for (const x of [mine, ...mine.h]) if (x.b) erased.push(x.b)
         if (order === 'before') {
+          const h = thin(await this.available(unpurged([...mine.h, ...theirs.h, strip(mine)], theirs.p)), this.deviceId)
           updates.set(path, {
             ...theirs,
             h: path === WORKSPACE_PATH ? [] : h.filter((x) => x.b !== theirs.b || x.t < theirs.t),
@@ -636,6 +714,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
       }
       for (const e of updates.values()) if (e.b) await this.warm(e.b, updates)
       await this.commit(updates)
+      await this.drop(erased)
       return [...updates.keys()]
     })
   }
@@ -652,6 +731,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
 
   private async reconcile(path: string, mine: Entry, theirs: Entry): Promise<[string, Entry][]> {
     const v = joinVV(mine.v, theirs.v)
+    const p = mine.p || theirs.p ? { p: joinVV(mine.p ?? {}, theirs.p ?? {}) } : {}
     // Both devices sort the two sides the same way, so both reach the same answer.
     const [older, newer] =
       mine.t < theirs.t || (mine.t === theirs.t && (mine.b ?? '') < (theirs.b ?? '')) ? [mine, theirs] : [theirs, mine]
@@ -659,10 +739,12 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
       path === WORKSPACE_PATH
         ? []
         : thin(
-            await this.available([...mine.h, ...theirs.h, ...[mine, theirs].map(mine.b === theirs.b ? strip : pin)]),
+            await this.available(
+              unpurged([...mine.h, ...theirs.h, ...[mine, theirs].map(mine.b === theirs.b ? strip : pin)], p.p),
+            ),
             this.deviceId,
           )
-    if (mine.b === theirs.b) return [[path, { ...strip(newer), v, h, ...(newer.m ? { m: newer.m } : {}) }]]
+    if (mine.b === theirs.b) return [[path, { ...strip(newer), v, h, ...p, ...(newer.m ? { m: newer.m } : {}) }]]
 
     const t = this.now()
     const make = (b: string, s: number): Entry => ({
@@ -672,6 +754,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
       d: this.deviceId,
       s,
       h,
+      ...p,
     })
 
     // An edit beats a deletion.

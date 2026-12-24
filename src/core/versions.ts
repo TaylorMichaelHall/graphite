@@ -20,6 +20,8 @@ export interface Entry extends Version {
   h: Version[]
   /** Set on a deletion that was really a rename. */
   m?: string
+  /** Every version this includes was deleted for good, so other devices drop their copies too. */
+  p?: VV
 }
 
 export type Order = 'equal' | 'before' | 'after' | 'concurrent'
@@ -67,6 +69,10 @@ export const strip = (x: Version): Version => ({
   ...(x.k ? { k: 1 as const } : {}),
 })
 export const pin = (x: Version): Version => ({ ...strip(x), k: 1 })
+
+/** Leaves out versions that were deleted for good. */
+export const unpurged = (versions: Version[], p: VV | undefined) =>
+  p ? versions.filter((x) => !includes(p, x.v)) : versions
 
 const SPACING = 10 * 60_000
 const KEEP = 40

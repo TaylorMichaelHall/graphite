@@ -20,7 +20,7 @@ The implementation is `src/core/crypto.ts`, using libsodium.
 
 A `.gph` file is `"GPH1"`, a kind byte (1 object, 2 device), a 24-byte nonce, then XChaCha20-Poly1305 ciphertext. The associated data is `GPH1/<kind>/<name>`, where the name is the object or device ID. An object's name is the keyed BLAKE2b-256 hash of its content.
 
-Device files are gzipped JSON. `files` is a list of `[path, entry]`; an entry has `v` (version vector), `b` (object, or null if deleted), `t` (time), `d` (device), `s` (size) and `h` (earlier versions).
+Device files are gzipped JSON. `files` is a list of `[path, entry]`; an entry has `v` (version vector), `b` (object, or null if deleted), `t` (time), `d` (device), `s` (size) and `h` (earlier versions). A deletion that was really a rename has `m` (the new path). An entry deleted from the trash has `p` (version vector): devices drop every version it includes from `h`, along with its object.
 
 Preferences are ordinary files in the vault: `.graphite/settings.json`, `.graphite/workspace.json` (the note you were in, open folders) and `.graphite/sync.json` (S3 details).
 
@@ -34,4 +34,4 @@ Each device writes only its own device file, and objects never change, so no two
 
 The one shared file, `vault.json`, changes only with the password. The highest revision wins, and only if it proves knowledge of the master key.
 
-Objects no device has mentioned for 14 days are deleted.
+Objects no device has mentioned for 14 days are deleted from the bucket.

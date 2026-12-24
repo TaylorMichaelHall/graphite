@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { isMarkdown, titleOf } from '../shared/paths.ts'
-import type { DeletedInfo, VersionInfo } from '../shared/types.ts'
+import type { VersionInfo } from '../shared/types.ts'
 import { api } from './api.ts'
 import { ago, Modal } from './ui.tsx'
 
@@ -68,42 +68,5 @@ export function History({
         </button>
       </div>
     </Modal>
-  )
-}
-
-export function Deleted({ onRestored }: { onRestored: (p: string) => void }) {
-  const [list, setList] = useState<DeletedInfo[] | null>(null)
-  const [error, setError] = useState('')
-  const load = () => void api.deleted().then(setList)
-  useEffect(load, [])
-  if (!list) return null
-  return (
-    <>
-      {error && <p className="error">{error}</p>}
-      {!list.length && <p>Nothing has been deleted. When you delete a note it stays here so you can bring it back.</p>}
-      <ul className="lines">
-        {list.map((d) => (
-          <li key={d.path}>
-            <span>
-              <strong>{d.path}</strong>
-              <small>Deleted {ago(d.time)}</small>
-            </span>
-            <button
-              onClick={() =>
-                api.restore(d.path, d.blob).then(
-                  () => {
-                    load()
-                    onRestored(d.path)
-                  },
-                  (e) => setError(e.message),
-                )
-              }
-            >
-              Restore
-            </button>
-          </li>
-        ))}
-      </ul>
-    </>
   )
 }

@@ -39,6 +39,35 @@ test('three-way merge, edit beats delete, binary conflicts keep both', async () 
   expect(Object.keys(end).filter((p) => p.endsWith('.png'))).toHaveLength(2)
 })
 
+test('deleting forever reaches every device, but not over newer work', async () => {
+  const r = new MemoryRemote()
+  const [a, b] = (await fleet(2, r)) as [Dev, Dev]
+  const objects = async (v: Vault) => (await v.folder.list('objects')).length
+  for (const p of ['x.md', 'y.md', 'z.md']) {
+    await a.v.create(p, `${p} one`)
+    await a.v.write(p, `${p} two`)
+  }
+  await settle([a, b])
+  await a.v.remove(['x.md', 'y.md', 'z.md'])
+  await settle([a, b])
+  expect(b.v.deleted()).toHaveLength(3)
+
+  await a.v.erase(['x.md', 'y.md', 'z.md'])
+  expect(await objects(a.v)).toBe(0)
+  // Meanwhile, offline, one is put back and another written again.
+  await b.v.undelete(['y.md'])
+  await b.v.create('z.md', 'z.md three')
+  expect(await settle([a, b])).toEqual({ 'y.md': 'y.md two', 'z.md': 'z.md three' })
+  for (const d of [a, b]) {
+    expect(d.v.deleted()).toEqual([])
+    expect(d.v.history('x.md').filter((x) => x.blob)).toEqual([])
+    expect(await objects(d.v)).toBe(2)
+  }
+  const n = r.puts.length
+  await settle([a, b])
+  expect(r.puts.length).toBe(n)
+})
+
 test('concurrent edits after a long offline stretch still find their base', async () => {
   let t = 1_700_000_000_000
   const r = new MemoryRemote()

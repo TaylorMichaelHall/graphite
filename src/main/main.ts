@@ -192,6 +192,8 @@ const api: Handlers = {
   versionText: (b) => open().vault.versionText(b),
   deleted: () => open().vault.deleted(),
   restore: (p, b) => open().vault.restore(p, b),
+  undelete: (paths) => open().vault.undelete(paths),
+  erase: (paths) => open().vault.erase(paths),
   search: (q) => open().vault.search(q),
   backlinks: (p) => open().vault.backlinks(p),
 

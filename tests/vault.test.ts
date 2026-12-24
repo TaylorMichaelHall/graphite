@@ -103,6 +103,46 @@ test('delete, list deleted, restore; history thins', async () => {
   expect((await v.readText('a.md')).text).toBe('draft 99')
 })
 
+test('undelete puts files back as they were; erase leaves nothing behind', async () => {
+  const v = await make()
+  const secret = async () => (await v.describe()).filter((f) => f.path.startsWith('objects/')).length
+  await v.create('keep.md', 'keep')
+  const before = await secret()
+  await v.create('old name.md', 'first draft')
+  await v.write('old name.md', 'second draft')
+  await v.rename([['old name.md', 'dir/new.md']])
+  await v.create('dir/pic.png', new Uint8Array([1, 2, 3]))
+  const was = v.list()
+  await v.remove(['dir/new.md', 'dir/pic.png'])
+  expect(v.deleted().map((d) => d.path)).toEqual(['dir/new.md', 'dir/pic.png'])
+  await v.undelete(['dir/new.md', 'dir/pic.png'])
+  expect(v.list()).toEqual(was)
+  expect(v.deleted()).toEqual([])
+
+  await v.erase(['keep.md', 'dir/new.md']) // neither is in the trash
+  expect(v.list()).toEqual(was)
+  await v.remove(['dir/new.md', 'dir/pic.png'])
+  await v.erase(['dir/new.md', 'dir/pic.png'])
+  expect(v.deleted()).toEqual([])
+  expect(v.history('dir/new.md').filter((x) => x.blob)).toEqual([])
+  expect(await secret()).toBe(before)
+  // The name can be used again.
+  await v.create('dir/new.md', 'fresh')
+  await v.remove(['dir/new.md'])
+  await v.undelete(['dir/new.md'])
+  expect((await v.readText('dir/new.md')).text).toBe('fresh')
+})
+
+test('erasing one note keeps text another still uses', async () => {
+  const v = await make()
+  await v.create('a.md', 'same')
+  await v.create('b.md', 'same')
+  await v.remove(['a.md'])
+  await v.erase(['a.md'])
+  expect((await v.readText('b.md')).text).toBe('same')
+  expect(Buffer.from(await v.readBytes('b.md')).toString()).toBe('same')
+})
+
 test('search and backlinks', async () => {
   const v = await make()
   await v.create('Garden.md', 'tomatoes')

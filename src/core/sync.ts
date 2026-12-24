@@ -158,7 +158,8 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
         } else {
           const complete = await this.fetchObjects(await this.vault.missing(m), problems)
           await this.vault.merge(m)
-          if (!complete) {
+          // Something may have been erased here just as the other device needed it again.
+          if (!complete || (await this.vault.missing(m)).length) {
             sawAll = false
             continue
           }

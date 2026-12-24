@@ -24,6 +24,9 @@ export interface Settings {
   openDailyOnUnlock: boolean
   weekStart: 0 | 1
   attachmentsFolder: string
+  fileSort: FileSort
+  /** Lists daily notes latest first, whatever fileSort says. */
+  newestDaysFirst: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -47,6 +50,8 @@ export const DEFAULT_SETTINGS: Settings = {
   openDailyOnUnlock: false,
   weekStart: 0,
   attachmentsFolder: 'attachments',
+  fileSort: 'name',
+  newestDaysFirst: true,
 }
 
 export interface Workspace {
@@ -109,6 +114,9 @@ export interface ImportResult {
   /** Its daily note name format, if this vault uses another or can't read it. */
   otherFormat: string | null
 }
+
+/** How the file list is ordered. Times are when a file last changed. */
+export type FileSort = 'name' | 'name-desc' | 'newest' | 'oldest'
 
 export interface FileInfo {
   path: string

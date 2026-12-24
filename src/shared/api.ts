@@ -48,6 +48,9 @@ export interface Api {
   versionText(blob: string): string
   deleted(): DeletedInfo[]
   restore(path: string, blob: string): void
+  undelete(paths: string[]): void
+  /** Deletes files in the trash for good. */
+  erase(paths: string[]): void
   search(query: string): SearchHit[]
   backlinks(path: string): Backlink[]
 

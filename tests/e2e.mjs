@@ -187,16 +187,26 @@ async function editing() {
   await page.keyboard.press('Enter')
   await until('search result', async () => (await page.locator('.where').innerText()) === 'Allotment.md')
   await page.click('button[aria-label="Note actions"]')
-  await page.click('.menu >> text=Delete')
-  await page.click('.modal button.danger')
+  await page.click('.menu >> text="Move to trash"')
+  await page.waitForSelector('.blank')
+  await shot(page, 'undo')
+  await page.click('.toast >> text="Undo"')
+  await until('undone', async () => (await editorText(page)).includes('Runner'))
+  await page.click('button[aria-label="Note actions"]')
+  await page.click('.menu >> text="Move to trash"')
   await page.waitForSelector('.blank')
   await page.keyboard.press('Control+,')
-  for (const t of ['Appearance', 'Writing', 'Daily notes', 'Sync', 'Vault', 'Deleted notes']) {
+  for (const t of ['Appearance', 'Writing', 'Daily notes', 'Sync', 'Vault']) {
     await page.click(`.settings nav >> text="${t}"`)
     await page.waitForTimeout(80)
     await shot(page, `settings-${t.split(' ')[0].toLowerCase()}`)
   }
-  await page.click('.lines button')
+  await page.keyboard.press('Escape')
+  await page.click('.trash-row')
+  await page.click('.trash [role=option]')
+  await until('preview', async () => (await page.innerText('.trash pre')).includes('Runner'))
+  await shot(page, 'trash')
+  await page.click('.modal >> text="Restore"')
   await until('restore', async () => (await text(page, 'Allotment.md')).includes('Runner'))
   await page.keyboard.press('Escape')
 
@@ -576,7 +586,216 @@ async function syncing() {
   await a2.close()
 }
 
-const all = { editing, secrecy, exporting, ...(process.env.S3_ENDPOINT ? { syncing } : {}) }
+async function organizing() {
+  const d = await launch('organizing')
+  const { page } = d
+  await create(d)
+  const year = new Date().getFullYear()
+  const old = `${year - 1}-03-0`
+  for (let i = 1; i <= 5; i++) await call(page, 'createNote', `daily_notes/${old}${i}.md`, `day ${i}`)
+  await call(page, 'createNote', `daily_notes/${year - 2}/${year - 2}-06-01.md`, 'long ago')
+  await call(page, 'createNote', 'Log.md', `see [[${old}2]]`)
+  await call(page, 'createNote', 'stuff/Plan.md', 'plan')
+  await call(page, 'createNote', 'Odds.md', 'odds')
+  const row = (key) => page.locator(`.tree [data-key="${key}"]`)
+  const paths = async () =>
+    (await call(page, 'list'))
+      .map((f) => f.path)
+      .filter((p) => !p.startsWith('.'))
+      .sort()
+  const has = (what, ...want) =>
+    until(what, async () => {
+      const now = await paths()
+      return want.every((p) => now.includes(p))
+    })
+  const unfold = async (key) => {
+    await row(key).waitFor()
+    if ((await row(key).getAttribute('aria-expanded')) === 'false') await row(key).click()
+  }
+  await unfold('daily_notes/')
+  const days = `daily_notes/${year - 2}/`
+
+  // Pick a range, then drag all of it into a folder.
+  await row(`daily_notes/${old}4.md`).click()
+  await row(`daily_notes/${old}2.md`).click({ modifiers: ['Shift'] })
+  assert.equal(await page.locator('.tree .picked').count(), 3)
+  await shot(page, 'picked')
+  await row(`daily_notes/${old}3.md`).dragTo(row(days))
+  await has('range moved', `${days}${old}2.md`, `${days}${old}3.md`, `${days}${old}4.md`, `daily_notes/${old}1.md`)
+  assert.equal(await page.locator('.tree .picked').count(), 0)
+  // The open note moved too, and is still open as that day.
+  await until('open note followed', async () => (await page.innerText('.where')) === `${days}${old}4.md`)
+  await page.waitForSelector('.day-title')
+
+  // The calendar finds filed days, and opening one doesn't start a second note.
+  const before = (await paths()).length
+  await until('filed days shaded', async () => (await page.locator('.day:not(.outside).s1').count()) === 5)
+  await page.locator('.day:not(.outside)').nth(1).click()
+  await until('filed day opened', async () => (await editorText(page)) === 'day 2')
+  await page.click('text="Day after"')
+  await until('next filed day', async () => (await editorText(page)) === 'day 3')
+  assert.equal((await paths()).length, before)
+
+  // Picking a month from another year.
+  const title = page.locator('.calendar .month')
+  await title.click()
+  const now = String(new Date().getFullYear() - 1)
+  assert.equal((await title.innerText()).trim(), now)
+  assert.equal(await page.locator('.months .s1').count(), 1)
+  await shot(page, 'months')
+  await page.click('[aria-label="Previous year"]')
+  await page.locator('.months').hover()
+  await page.mouse.wheel(0, -120)
+  await until('wheel turns years', async () => (await title.innerText()).trim() === String(now - 2))
+  await page.mouse.wheel(0, 120)
+  await until('and back', async () => (await title.innerText()).trim() === String(now - 1))
+  await page.locator('.months button').nth(5).click()
+  await until('June', async () => (await title.innerText()).includes('June'))
+  assert.equal(await page.locator('.day:not(.outside).s1').count(), 1)
+  // By keyboard, across the end of a year.
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('.months')
+  await page.keyboard.press('PageDown')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await until('March', async () => (await title.innerText()).trim() === `March ${Number(now) + 1}`)
+  await title.click()
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.calendar .grid')
+
+  // Ctrl+click mixes files and folders. Dropping on a file means its folder.
+  await row('Odds.md').click()
+  await row('stuff/').click({ modifiers: ['Control'] })
+  assert.equal(await page.locator('.tree .picked').count(), 2)
+  await row('stuff/').dragTo(row(`daily_notes/${old}1.md`))
+  await has('mixed move', 'daily_notes/stuff/Plan.md', 'daily_notes/Odds.md')
+
+  // Moving by menu into a folder that doesn't exist yet, then Escape and Delete.
+  await row(`daily_notes/${old}1.md`).click()
+  await row(`daily_notes/${old}5.md`).click({ modifiers: ['Control'] })
+  await row(`daily_notes/${old}5.md`).click({ button: 'right' })
+  await page.click('.menu >> text="Move 2 items…"')
+  await page.fill('.small input', `daily_notes/${year - 1}`)
+  await page.click('.small >> text="Move"')
+  await has('moved by menu', `daily_notes/${year - 1}/${old}1.md`, `daily_notes/${year - 1}/${old}5.md`)
+  await row('Log.md').click()
+  await row('daily_notes/Odds.md').click({ modifiers: ['Control'] })
+  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('.tree .picked').count(), 0)
+  await row('daily_notes/Odds.md').click({ modifiers: ['Control'] })
+  await row('daily_notes/stuff/').click({ modifiers: ['Control'] })
+  await page.keyboard.press('Delete')
+  await until('deleted', async () => !(await paths()).some((p) => /Odds|stuff/.test(p)))
+  await page.click('.toast >> text="Undo"')
+  await has('undone', 'daily_notes/Odds.md', 'daily_notes/stuff/Plan.md')
+
+  // Dragging onto the trash, then deleting for good.
+  await row('daily_notes/Odds.md').dragTo(page.locator('.trash-row'))
+  await until('dragged to trash', async () => !(await paths()).includes('daily_notes/Odds.md'))
+  await until('counted', async () => (await page.innerText('.trash-row span')) === '1')
+  await page.click('.trash-row')
+  await page.click('.modal >> text="Empty trash"')
+  await page.click('.small >> text="Delete forever"')
+  await page.waitForSelector('text=/^The trash is empty/')
+  assert.deepEqual(await call(page, 'deleted'), [])
+  await page.click('.modal >> text="Close"')
+
+  // Another folder can become the daily one.
+  await call(page, 'createNote', 'Journal/2020/2020-02-29.md', 'leap')
+  await row('Journal/').click({ button: 'right' })
+  await page.click('.menu >> text="Use for daily notes"')
+  await until('daily folder changed', async () => (await call(page, 'getSettings')).dailyFolder === 'Journal')
+
+  // Sorting, from the menu in the header.
+  const names = () => page.locator('.tree .row .name').allInnerTexts()
+  const sortBy = async (label) => {
+    await page.click('[aria-label="Sort files"]')
+    await page.click(`.menu >> text="${label}"`)
+  }
+  await page.click('[aria-label="Close all folders"]')
+  await until('folders closed', async () => (await page.locator('.tree [aria-expanded=true]').count()) === 0)
+  await page.evaluate(async () => {
+    for (let i = 1; i <= 300; i++) await window.bridge.call('createNote', [`many/note ${i}.md`, 'x'])
+  })
+  await call(page, 'createNote', 'Zebra.md', 'z')
+  await unfold('many/')
+  await until('sorted by name', async () => (await names()).join().includes('note 1,note 2,note 3'))
+  await sortBy('Name, Z to A')
+  await until('sorted backwards', async () => (await names()).join().includes('note 300,note 299'))
+  await until('sort saved', async () => (await call(page, 'getSettings')).fileSort === 'name-desc')
+  await sortBy('Name, A to Z')
+  await until('sorted again', async () => (await names()).join().includes('note 1,note 2'))
+  await page.click('[aria-label="Sort files"]')
+  await shot(page, 'sort')
+  await page.keyboard.press('Escape')
+  assert((await page.locator('.tree .row').count()) < 80, 'only the rows in view are drawn')
+
+  // The wheel scrolls during a drag, and so does holding the pointer near an edge.
+  const top = () => page.locator('.tree').evaluate((el) => el.scrollTop)
+  const middle = async (key) => {
+    const b = await row(key).boundingBox()
+    return [b.x + b.width / 2, b.y + b.height / 2]
+  }
+  const box = await page.locator('.tree').boundingBox()
+  const centre = [box.x + box.width / 2, box.y + box.height / 2]
+  await page.mouse.move(...(await middle('many/note 1.md')))
+  await page.mouse.down()
+  await page.mouse.move(...centre, { steps: 4 })
+  await page.mouse.wheel(0, 900)
+  await until('wheel scrolls while dragging', async () => (await top()) >= 600)
+  await page.mouse.move(centre[0], box.y + box.height - 6)
+  const wheeled = await top()
+  await until('edge scrolls while dragging', async () => (await top()) > wheeled + 1500)
+  await shot(page, 'dragging')
+  await until('scrolled to the end', () =>
+    page.locator('.tree').evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1),
+  )
+  // Zebra is at the top of the vault, so dropping on it puts the note there.
+  await page.mouse.move(...(await middle('Zebra.md')))
+  await page.mouse.move(...(await middle('Zebra.md')))
+  await page.mouse.up()
+  await has('dropped after scrolling', 'note 1.md')
+
+  // Escape calls a drag off.
+  await page.mouse.move(...(await middle('Zebra.md')))
+  await page.mouse.down()
+  await page.mouse.move(...centre, { steps: 4 })
+  await page.waitForSelector('.drag-ghost')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.drag-ghost', { state: 'detached' })
+  await page.mouse.up()
+  assert((await paths()).includes('Zebra.md'))
+
+  // The keyboard.
+  await page.locator('.tree').focus()
+  await page.keyboard.press('Home')
+  assert.equal(await top(), 0)
+  const at = () => page.locator('.tree .row.cursor').getAttribute('data-key')
+  await page.keyboard.type('many')
+  assert.equal(await at(), 'many/')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Shift+ArrowDown')
+  assert.equal(await page.locator('.tree .picked').count(), 3)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  assert.equal(await row('many/').getAttribute('aria-expanded'), 'false')
+  await page.keyboard.press('End')
+  assert.equal(await at(), 'Zebra.md')
+  await page.keyboard.press('Enter')
+  await until('opened from the keyboard', async () => (await editorText(page)) === 'z')
+  await page.locator('.tree').focus()
+  await page.keyboard.press('F2')
+  await until('rename asked', async () => (await page.inputValue('.small input')).includes('Zebra'))
+  await page.keyboard.press('Escape')
+  assert.deepEqual(d.errors, [])
+  await d.close()
+}
+
+const all = { editing, organizing, secrecy, exporting, ...(process.env.S3_ENDPOINT ? { syncing } : {}) }
 if (!process.env.S3_ENDPOINT) console.log('Skipping sync: S3_ENDPOINT isn’t set.')
 const results = await Promise.all(
   Object.entries(all).map(async ([name, fn]) => {

@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { cleanFolder, dailyPath, dateOfDaily, dayNamed, planFormat } from '../shared/daily.ts'
+import type { DailyNames } from '../shared/daily.ts'
+import { cleanFolder, dailyFiles, dailyPath, dateOfDaily, dayNamed, isoDate, planFormat } from '../shared/daily.ts'
+import type { Item } from '../shared/moves.ts'
+import { filesIn, outermost, planMove } from '../shared/moves.ts'
 import { basename, checkName, dirname, isMarkdown, join, titleOf } from '../shared/paths.ts'
-import type { AppState, ExportScope, Settings as S, SyncStatus, Workspace } from '../shared/types.ts'
+import type {
+  AppState,
+  DeletedInfo,
+  ExportScope,
+  FileSort,
+  Settings as S,
+  SyncStatus,
+  Workspace,
+} from '../shared/types.ts'
 import { api, on } from './api.ts'
 import { applyTheme } from './appearance.ts'
 import { Calendar } from './Calendar.tsx'
@@ -15,7 +26,9 @@ import { NoteView } from './NoteView.tsx'
 import { QuickOpen, Search } from './Palette.tsx'
 import type { Tab } from './Settings.tsx'
 import { describeSync, Settings } from './Settings.tsx'
+import { Trash } from './Trash.tsx'
 import { Tree } from './Tree.tsx'
+import type { MenuItem } from './ui.tsx'
 import { ask, ContextMenu, Icon, IconButton, isMac, mod } from './ui.tsx'
 
 type Overlay =
@@ -25,6 +38,7 @@ type Overlay =
   | { kind: 'history'; path: string }
   | { kind: 'export'; scope: ExportScope }
   | { kind: 'import' }
+  | { kind: 'trash' }
   | null
 
 export function Shell({ app }: { app: AppState }) {
@@ -42,8 +56,12 @@ export function Shell({ app }: { app: AppState }) {
   const [target, setTarget] = useState<Target | null>(null)
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [error, setError] = useState<string | null>(null)
+  const [trash, setTrash] = useState<DeletedInfo[]>([])
+  /** What was just deleted, and the note that was open, for a few seconds. */
+  const [undo, setUndo] = useState<{ text: string; paths: string[]; open: string | null } | null>(null)
   const [today, setToday] = useState(() => new Date())
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const [sorting, setSorting] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const [stacks, setStacks] = useState<{ back: string[]; forward: string[] }>({ back: [], forward: [] })
   const note = useRef<NoteHandle | null>(null)
   const now = useRef({ target, ws, settings, stacks })
@@ -51,7 +69,11 @@ export function Shell({ app }: { app: AppState }) {
   const savedWs = useRef('')
 
   const fail = useCallback((e: unknown) => setError((e as Error).message), [])
-  const refresh = useCallback(async () => setIndex(files.set(await api.list())), [])
+  const refresh = useCallback(async () => {
+    const [list, deleted] = await Promise.all([api.list(), api.deleted()])
+    setIndex(files.set(list))
+    setTrash(deleted)
+  }, [])
   const daily = { dailyFolder: cleanFolder(settings?.dailyFolder ?? ''), dailyFormat: settings?.dailyFormat ?? '' }
 
   // ---- workspace: where you were, kept in the vault so it follows you
@@ -73,9 +95,21 @@ export function Shell({ app }: { app: AppState }) {
     return () => clearTimeout(t)
   }, [ws, target?.path, ready])
 
+  /** A day's note wherever it's filed, or where it will go once written. */
+  const dayPath = (d: Date, n: DailyNames = now.current.settings) =>
+    dailyFiles(
+      files.current.list.map((f) => f.path),
+      n,
+    ).get(isoDate(d)) ?? dailyPath(n, d)
+
   const open = useCallback((t: Target, how: 'push' | 'replace' | 'rename' | 'back' | 'forward' = 'push') => {
     const { target: cur } = now.current
     setError(null)
+    if (how !== 'rename' && !files.current.list.some((f) => f.path === t.path)) {
+      // Not written yet, or it's been filed somewhere else since.
+      const day = dateOfDaily(now.current.settings, t.path)
+      if (day) t = { ...t, path: dayPath(day) }
+    }
     if (cur && cur.path !== t.path) {
       setStacks((s) =>
         how === 'push'
@@ -101,7 +135,7 @@ export function Shell({ app }: { app: AppState }) {
     })
   }, [])
 
-  const openDay = useCallback((d: Date) => open({ path: dailyPath(now.current.settings, d) }), [])
+  const openDay = useCallback((d: Date) => open({ path: dayPath(d) }), [])
 
   useEffect(() => {
     void (async () => {
@@ -200,6 +234,30 @@ export function Shell({ app }: { app: AppState }) {
   }
   const under = (folder: string) => index.list.map((f) => f.path).filter((p) => p.startsWith(folder + '/'))
 
+  const moveInto = async (items: Item[], into: string) => {
+    const moves = planMove(
+      index.list.map((f) => f.path),
+      items,
+      into,
+    )
+    if (!moves.length) return
+    await applyMoves(moves)
+    const folders = outermost(items).filter((i) => i.folder)
+    const fix = (p: string) => {
+      const f = folders.find((i) => p === i.path || p.startsWith(i.path + '/'))
+      return f ? join(into, basename(f.path)) + p.slice(f.path.length) : p
+    }
+    setWs((w) => ({ ...w, expanded: [...new Set(w.expanded.map(fix))] }))
+  }
+  const moveDialog = (items: Item[]) =>
+    void ask({
+      title: `Move ${items.length} items`,
+      label: 'Folder',
+      body: 'A new folder is made if it doesn’t exist. Leave it empty for the top of the vault. Links are updated.',
+      value: '',
+      confirm: 'Move',
+      run: async (v) => moveInto(items, v.trim() ? checkName(v) : ''),
+    })
   const moveTo = async (path: string, folder: boolean, to: string) => {
     await applyMoves(folder ? under(path).map((p) => [p, to + p.slice(path.length)]) : [[path, to]])
     if (folder)
@@ -223,6 +281,17 @@ export function Shell({ app }: { app: AppState }) {
     setWs((w) => ({ ...w, recent: w.recent.map(fix) }))
     const cur = now.current.target
     if (cur && map.has(cur.path)) open({ path: map.get(cur.path)! }, 'rename')
+  }
+
+  const useForDaily = async (dailyFolder: string) => {
+    const cur = now.current.target
+    const day = cur && dateOfDaily(daily, cur.path)
+    await note.current?.save()
+    await refresh()
+    setSettings(await api.setSettings({ dailyFolder }))
+    // A day with nothing written yet belongs in the new folder.
+    if (day && !files.current.list.some((f) => f.path === cur.path))
+      open({ path: dayPath(day, { ...daily, dailyFolder }) }, 'replace')
   }
 
   /** Changes how daily notes are named, taking the existing ones along so the calendar still finds them. */
@@ -274,27 +343,37 @@ export function Shell({ app }: { app: AppState }) {
       },
     })
 
-  const remove = async (path: string, folder: boolean) => {
-    const paths = folder ? under(path) : [path]
-    const n = paths.filter((p) => basename(p) !== '.keep').length
-    const ok = await ask({
-      title: folder
-        ? `Delete ${basename(path)} and ${n} file${n === 1 ? '' : 's'}?`
-        : `Delete ${isMarkdown(path) ? titleOf(path) : basename(path)}?`,
-      body: 'You can bring it back from Settings, under Deleted notes.',
-      confirm: 'Delete',
-      danger: true,
-    })
-    if (ok === null) return
+  /** Moves files to the trash straight away: it's easily undone, so there's no need to ask. */
+  const remove = async (items: Item[]) => {
+    const paths = filesIn(
+      index.list.map((f) => f.path),
+      items,
+    )
+    if (!paths.length) return
+    const { path } = items[0]!
+    const name = isMarkdown(path) ? titleOf(path) : basename(path)
     try {
       await note.current?.save()
       await api.remove(paths)
+      const open = target && paths.includes(target.path) ? target.path : null
+      if (open) setTarget(null)
+      setUndo({ text: `Moved ${items.length > 1 ? `${items.length} items` : name} to the trash`, paths, open })
       await refresh()
-      if (target && paths.includes(target.path)) setTarget(null)
     } catch (e) {
       fail(e)
     }
   }
+  const undelete = async (paths: string[], show?: string | null) => {
+    await api.undelete(paths)
+    setUndo(null)
+    await refresh()
+    if (show) open({ path: show })
+  }
+  useEffect(() => {
+    if (!undo) return
+    const t = setTimeout(() => setUndo(null), 10_000)
+    return () => clearTimeout(t)
+  }, [undo])
 
   const go = (dir: 'back' | 'forward') => {
     const p = now.current.stacks[dir].at(-1)
@@ -311,6 +390,43 @@ export function Shell({ app }: { app: AppState }) {
   const startExport = (scope: ExportScope) => {
     void note.current?.save()
     setOverlay({ kind: 'export', scope })
+  }
+  const changeSettings = (patch: Partial<S>) => {
+    setSettings((s) => {
+      const next = { ...s, ...patch }
+      applyTheme(next)
+      return next
+    })
+    pendingPatch.current = { ...pendingPatch.current, ...patch }
+    clearTimeout(patchTimer.current)
+    patchTimer.current = setTimeout(() => {
+      const p = pendingPatch.current
+      pendingPatch.current = {}
+      void api.setSettings(p).catch(fail)
+    }, 250)
+  }
+  const sortMenu = (e: React.MouseEvent) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const by = (fileSort: FileSort, label: string) => ({
+      label,
+      checked: settings.fileSort === fileSort,
+      run: () => changeSettings({ fileSort }),
+    })
+    setSorting({
+      x: r.left,
+      y: r.bottom + 4,
+      items: [
+        by('name', 'Name, A to Z'),
+        by('name-desc', 'Name, Z to A'),
+        by('newest', 'Last changed, newest first'),
+        by('oldest', 'Last changed, oldest first'),
+        {
+          label: 'Daily notes newest first',
+          checked: settings.newestDaysFirst,
+          run: () => changeSettings({ newestDaysFirst: !settings.newestDaysFirst }),
+        },
+      ],
+    })
   }
   const lock = () => void api.lock().catch(fail)
   const toggleSidebar = () => setWs((w) => ({ ...w, sidebar: !w.sidebar }))
@@ -349,7 +465,8 @@ export function Shell({ app }: { app: AppState }) {
       )
     if (document.querySelector('dialog[open]')) return
     if (m && e.shiftKey && k === 'f') return run(() => setOverlay({ kind: 'search', q: '' }))
-    if (e.key === 'F2' && target) return run(() => renameDialog(target.path, false))
+    if (e.key === 'F2' && target && !(e.target as HTMLElement).closest('.tree'))
+      return run(() => renameDialog(target.path, false))
     if (isMac ? m && k === '[' : e.altKey && e.key === 'ArrowLeft') return run(() => go('back'))
     if (isMac ? m && k === ']' : e.altKey && e.key === 'ArrowRight') return run(() => go('forward'))
   }
@@ -405,24 +522,37 @@ export function Shell({ app }: { app: AppState }) {
               />
               <IconButton icon="note" label={`New note (${mod}N)`} onClick={() => void newNote('')} />
               <IconButton icon="folder" label="New folder" onClick={() => newFolder('')} />
+              <IconButton icon="sort" label="Sort files" onClick={sortMenu} />
+              <IconButton
+                icon="collapse"
+                label="Close all folders"
+                disabled={!ws.expanded.length}
+                onClick={() => setWs((w) => ({ ...w, expanded: [] }))}
+              />
             </header>
             <Tree
               list={index.list}
               current={target?.path ?? null}
               expanded={ws.expanded}
               showHidden={ws.showHidden}
+              sort={settings.fileSort}
+              newestDaysFirst={settings.newestDaysFirst}
               daily={daily}
-              setExpanded={(expanded) => setWs({ ...ws, expanded })}
+              trashed={trash.length}
+              setExpanded={(expanded) => setWs((w) => ({ ...w, expanded }))}
               actions={{
                 open: (path) => open({ path }),
                 import: () => setOverlay({ kind: 'import' }),
                 newNote: (f) => void newNote(f),
                 newFolder,
                 rename: renameDialog,
-                remove: (p, f) => void remove(p, f),
+                remove: (items) => void remove(items),
                 history: (path) => setOverlay({ kind: 'history', path }),
                 export: (path, folder) => startExport({ kind: folder ? 'folder' : 'note', path }),
-                move: (p, f, into) => void moveTo(p, f, join(into, basename(p))).catch(fail),
+                move: (items, into) => void moveInto(items, into).catch(fail),
+                moveDialog,
+                openTrash: () => setOverlay({ kind: 'trash' }),
+                useForDaily: (path) => void useForDaily(path).catch(fail),
               }}
             />
           </section>
@@ -516,6 +646,7 @@ export function Shell({ app }: { app: AppState }) {
           </div>
         )}
       </main>
+      {sorting && <ContextMenu at={sorting} items={sorting.items} onClose={() => setSorting(null)} />}
       {menu && target && (
         <ContextMenu
           at={menu}
@@ -529,7 +660,7 @@ export function Shell({ app }: { app: AppState }) {
             ...(isMarkdown(target.path)
               ? [{ label: 'Export…', run: () => startExport({ kind: 'note', path: target.path }) }]
               : []),
-            { label: 'Delete', danger: true, run: () => void remove(target.path, false) },
+            { label: 'Move to trash', run: () => void remove([{ path: target.path, folder: false }]) },
           ]}
         />
       )}
@@ -555,6 +686,20 @@ export function Shell({ app }: { app: AppState }) {
           }}
         />
       )}
+      {overlay?.kind === 'trash' && (
+        <Trash
+          list={trash}
+          syncing={sync.state !== 'off'}
+          onRestore={(paths) => undelete(paths)}
+          onClose={overlayClose}
+        />
+      )}
+      {undo && (
+        <div className="toast" role="status">
+          {undo.text}
+          <button onClick={() => void undelete(undo.paths, undo.open).catch(fail)}>Undo</button>
+        </div>
+      )}
       {overlay?.kind === 'import' && <ImportDialog onClose={overlayClose} />}
       {overlay?.kind === 'export' && (
         <ExportDialog scope={overlay.scope} vault={app.unlocked!.name} onClose={overlayClose} />
@@ -567,20 +712,7 @@ export function Shell({ app }: { app: AppState }) {
           sync={sync}
           version={app.version}
           onClose={overlayClose}
-          change={(patch) => {
-            setSettings((s) => {
-              const next = { ...s, ...patch }
-              applyTheme(next)
-              return next
-            })
-            pendingPatch.current = { ...pendingPatch.current, ...patch }
-            clearTimeout(patchTimer.current)
-            patchTimer.current = setTimeout(() => {
-              const p = pendingPatch.current
-              pendingPatch.current = {}
-              void api.setSettings(p).catch(fail)
-            }, 250)
-          }}
+          change={changeSettings}
           onDailyFormat={changeDailyFormat}
           onImport={() => setOverlay({ kind: 'import' })}
           onExport={() => startExport({ kind: 'vault' })}

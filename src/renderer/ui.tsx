@@ -14,6 +14,9 @@ const PATHS = {
   gear: 'M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7M10.5 6.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM5.5 13.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
   close: 'M3.5 3.5l9 9M12.5 3.5l-9 9',
   picture: 'M2 3h12v10H2zM2 11l3.5-3.5L9 11l2-2 3 2.5M10.5 6h.01',
+  sort: 'M5 3v10M2.5 10.5 5 13l2.5-2.5M9 4h5M9 8h4M9 12h2.5',
+  collapse: 'M4.5 2.5 8 6l3.5-3.5M4.5 13.5 8 10l3.5 3.5',
+  trash: 'M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.6 9h6.8l.6-9M6.8 7v4M9.2 7v4',
   file: 'M9 2.5H3.5v11h9V6M9 2.5 12.5 6M9 2.5V6h3.5',
 } as const
 
@@ -176,6 +179,8 @@ export interface MenuItem {
   label: string
   run: () => void
   danger?: boolean
+  /** Shows a tick, for choices. */
+  checked?: boolean
 }
 
 export function ContextMenu({
@@ -222,13 +227,16 @@ export function ContextMenu({
       {items.map((it) => (
         <button
           key={it.label}
-          role="menuitem"
+          {...(it.checked === undefined
+            ? { role: 'menuitem' }
+            : { role: 'menuitemcheckbox', 'aria-checked': it.checked })}
           className={it.danger ? 'danger-text' : ''}
           onClick={() => {
             onClose()
             it.run()
           }}
         >
+          {it.checked !== undefined && <span className="tick">{it.checked ? '✓' : ''}</span>}
           {it.label}
         </button>
       ))}

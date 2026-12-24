@@ -324,12 +324,39 @@ aside > footer {
   align-items: center;
 }
 .month {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex: 1;
+  white-space: nowrap;
   text-align: left;
   border: 0;
   background: none;
   padding: 4px;
   font-weight: 600;
+}
+.month .icon {
+  width: 12px;
+  color: var(--lead);
+}
+.month[aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+.this-month {
+  border: 0;
+  background: none;
+  padding: 4px 8px;
+  color: var(--link);
+  font-size: 13px;
+}
+.months {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  min-height: 150px;
+}
+.months .day {
+  aspect-ratio: auto;
 }
 .calendar .grid {
   display: grid;
@@ -414,30 +441,35 @@ aside > footer {
 .tree {
   flex: 1;
   overflow: auto;
-  padding: 2px 8px 16px;
+  user-select: none;
+  padding: 4px 0 20px;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--lead) 50%, transparent) transparent;
+  outline: 0;
 }
-.tree.over,
-.row.over {
-  background: var(--accent-soft);
+.tree .rows {
+  position: relative;
 }
 .tree .empty {
-  padding: 8px;
+  padding: 8px 16px;
   color: var(--lead);
 }
 .tree .empty button {
   margin-top: 10px;
   color: var(--ink);
 }
+/* The height is also ROW in Tree.tsx. */
 .tree .row {
-  width: 100%;
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 28px;
   display: flex;
   align-items: center;
   gap: 4px;
-  border: 0;
-  background: none;
-  padding: 4px 8px;
-  text-align: left;
+  border-radius: 5px;
+  padding-right: 8px;
+  cursor: default;
 }
 .tree .row:hover {
   background: var(--hover);
@@ -445,6 +477,90 @@ aside > footer {
 .tree .row.current {
   background: var(--accent-soft);
   font-weight: 600;
+}
+.tree .row.picked {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.tree:focus-visible .row.cursor {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.dragging .tree .row:hover {
+  background: none;
+}
+.tree.over,
+.tree .row.over,
+.dragging .tree .row.within {
+  background: var(--accent-soft);
+}
+.tree .row.over {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.dragging,
+.dragging * {
+  cursor: grabbing !important;
+}
+.trash-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin: 0 8px 4px;
+  padding: 5px 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.trash-row:hover {
+  background: var(--hover);
+}
+.trash-row.over {
+  background: var(--accent-soft);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.trash-row span {
+  margin-left: auto;
+  color: var(--lead);
+  font-size: 13px;
+}
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 20;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(520px, 90vw);
+  padding: 8px 8px 8px 16px;
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+.drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 30;
+  max-width: 320px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.drag-ghost span {
+  margin-left: 6px;
+  color: var(--lead);
+}
+.menu .tick {
+  display: inline-block;
+  width: 20px;
 }
 .tree .name {
   flex: 1;
@@ -1199,6 +1315,39 @@ main {
   background: var(--accent-soft);
 }
 .history li span {
+  display: block;
+  color: var(--lead);
+  font-size: 13px;
+}
+.trash-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.trash-head h2 {
+  flex: 1;
+}
+.trash-head input {
+  width: 200px;
+}
+.trash [role="listbox"] {
+  overflow: auto;
+  user-select: none;
+}
+.trash [role="option"] {
+  padding: 6px 10px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  content-visibility: auto;
+  contain-intrinsic-height: auto 54px;
+}
+.trash [role="option"]:hover {
+  background: var(--hover);
+}
+.trash [role="option"].on {
+  background: var(--accent-soft);
+}
+.trash [role="option"] span {
   display: block;
   color: var(--lead);
   font-size: 13px;

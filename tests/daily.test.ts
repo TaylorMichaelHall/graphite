@@ -2,6 +2,7 @@ import { afterAll, expect, test } from 'vitest'
 import { Vault } from '../src/core/vault.ts'
 import {
   DAILY_FORMATS,
+  dailyFiles,
   dailyPath,
   dateOfDaily,
   dayNamed,
@@ -47,13 +48,47 @@ test('only real days in the right place count', () => {
   for (const p of [
     'daily_notes/2026-02-31.md',
     'other/2026-01-05.md',
-    'daily_notes/x/2026-01-05.md',
     'daily_notes/2026-1-5.md',
     'daily_notes/2026-01-05.png',
   ])
     expect(dateOfDaily(iso, p), p).toBeNull()
   expect(dateOfDaily(named('YYYY-MM-DD dddd'), 'daily_notes/2026-01-05 Friday.md')).toBeNull()
-  expect(dateOfDaily(named('YYYY/MM/YYYY-MM-DD'), 'daily_notes/2025/01/2026-01-05.md')).toBeNull()
+})
+
+test('days can be filed in subfolders', () => {
+  const iso = named('YYYY-MM-DD')
+  const old = new Date(2020, 5, 1)
+  expect(dateOfDaily(iso, 'daily_notes/2020/2020-06-01.md')).toEqual(old)
+  expect(dateOfDaily(iso, 'daily_notes/archive/2020/06/2020-06-01.md')).toEqual(old)
+  expect(dateOfDaily(iso, 'daily_notes/2020/trip.md')).toBeNull()
+  // Year and month folders in the format, but this one was filed by hand.
+  expect(dateOfDaily(named('YYYY/MM/YYYY-MM-DD'), 'daily_notes/old/2020-06-01.md')).toEqual(old)
+  expect(dateOfDaily(named('YYYY/MM/DD'), 'daily_notes/old/01.md')).toBeNull()
+  // At the top of the vault, only year folders count.
+  expect(dateOfDaily(named('YYYY-MM-DD', ''), '2020/2020-06-01.md')).toEqual(old)
+  expect(dateOfDaily(named('YYYY-MM-DD', ''), 'Meetings/2020-06-01.md')).toBeNull()
+
+  const at = dailyFiles(
+    [
+      'daily_notes/2020/2020-06-01.md',
+      'daily_notes/x/2026-01-05.md',
+      'daily_notes/2026-01-05.md',
+      'daily_notes/y/2026-01-05.md',
+    ],
+    iso,
+  )
+  expect([...at]).toEqual([
+    ['2020-06-01', 'daily_notes/2020/2020-06-01.md'],
+    ['2026-01-05', 'daily_notes/2026-01-05.md'],
+  ])
+
+  // Changing the format leaves filed days in their folders.
+  expect(planFormat(['daily_notes/2020/2020-06-01.md', 'daily_notes/2026-01-05.md'], iso, 'D MMMM YYYY').moves).toEqual(
+    [
+      ['daily_notes/2020/2020-06-01.md', 'daily_notes/2020/1 June 2020.md'],
+      ['daily_notes/2026-01-05.md', 'daily_notes/5 January 2026.md'],
+    ],
+  )
 })
 
 test('explains unusable formats', () => {

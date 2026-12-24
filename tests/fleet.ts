@@ -48,6 +48,8 @@ export function simulate(seeds: number[]) {
         if (roll < 0.3) await d.s.sync().catch(() => {})
         else if (roll < 0.35 && paths.length) await d.v.rename([[pick(paths), `r${step}-${d.v.deviceName}.md`]])
         else if (roll < 0.4 && paths.length && deleting) await d.v.remove([pick(paths)])
+        else if (roll > 0.95 && deleting && d.v.deleted().length) await d.v.erase([pick(d.v.deleted()).path])
+        else if (roll > 0.92 && deleting && d.v.deleted().length) await d.v.undelete([pick(d.v.deleted()).path])
         else if (roll < 0.43) {
           // Crash and reopen.
           await d.s.stop()
