@@ -283,7 +283,12 @@ function createWindow() {
   })
   const wc = win.webContents
   if (w?.maximized) win.maximize()
-  win.once('ready-to-show', () => win?.show())
+  const show = () => {
+    if (win && !win.isDestroyed() && !win.isVisible()) win.show()
+  }
+  win.once('ready-to-show', show)
+  // On GNOME with Wayland, a hidden window may never say it's ready.
+  wc.once('did-finish-load', () => setTimeout(show, 400))
 
   const ses = wc.session
   ses.setPermissionRequestHandler((_, perm, cb) => cb(perm === 'clipboard-sanitized-write'))
