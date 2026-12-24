@@ -64,6 +64,8 @@ export interface Workspace {
   showHidden: boolean
   recent: string[]
   outline: boolean
+  /** Open notes, in order. The active one is also in lastFile. */
+  tabs: { path: string; cursor: number; scroll: number }[]
   /** What's folded in each note, as numbers standing for its headings and list items. */
   folds: Record<string, number[]>
 }
@@ -78,6 +80,7 @@ export const DEFAULT_WORKSPACE: Workspace = {
   showHidden: false,
   recent: [],
   outline: false,
+  tabs: [],
   folds: {},
 }
 

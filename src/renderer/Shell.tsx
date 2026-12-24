@@ -23,18 +23,21 @@ import { History } from './History.tsx'
 import { ImportDialog } from './Import.tsx'
 import type { NoteHandle, Target } from './NoteView.tsx'
 import { NoteView } from './NoteView.tsx'
-import { QuickOpen, Search, Tags } from './Palette.tsx'
-import type { Tab } from './Settings.tsx'
+import { QuickOpen, Search, Tags as TagList } from './Palette.tsx'
+import type { Tab as SettingsTab } from './Settings.tsx'
 import { describeSync, Settings } from './Settings.tsx'
+import { TabBar } from './TabBar.tsx'
 import { Trash } from './Trash.tsx'
 import { Tree } from './Tree.tsx'
+import type { How, Tabs } from './tabs.ts'
+import { activeTab, blankTab, closeTabs, moveTab, newTabs, openIn, renameIn, replaceIn, stepTab } from './tabs.ts'
 import type { MenuItem } from './ui.tsx'
 import { ask, ContextMenu, Icon, IconButton, isMac, mod } from './ui.tsx'
 
 type Overlay =
   | { kind: 'open' }
   | { kind: 'search'; q: string }
-  | { kind: 'settings'; tab: Tab }
+  | { kind: 'settings'; tab: SettingsTab }
   | { kind: 'history'; path: string }
   | { kind: 'export'; scope: ExportScope }
   | { kind: 'import' }
@@ -54,7 +57,8 @@ export function Shell({ app }: { app: AppState }) {
     progress: null,
     error: null,
   })
-  const [target, setTarget] = useState<Target | null>(null)
+  const [tabs, setTabs] = useState<Tabs>(newTabs)
+  const { target, back, forward } = activeTab(tabs)
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [error, setError] = useState<string | null>(null)
   const [trash, setTrash] = useState<DeletedInfo[]>([])
@@ -63,10 +67,29 @@ export function Shell({ app }: { app: AppState }) {
   const [today, setToday] = useState(() => new Date())
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const [sorting, setSorting] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
-  const [stacks, setStacks] = useState<{ back: string[]; forward: string[] }>({ back: [], forward: [] })
-  const note = useRef<NoteHandle | null>(null)
-  const now = useRef({ target, ws, settings, stacks })
-  now.current = { target, ws, settings, stacks }
+  const now = useRef({ target, ws, settings, tabs })
+  now.current = { target, ws, settings, tabs }
+  /** The notes in tabs that have been looked at. They stay open, so switching back finds them as they were. */
+  const handles = useRef(new Map<number, { current: NoteHandle | null }>())
+  const handleOf = (id: number) => {
+    let h = handles.current.get(id)
+    if (!h) {
+      h = { current: null }
+      handles.current.set(id, h)
+    }
+    return h
+  }
+  for (const id of handles.current.keys()) if (!tabs.list.some((t) => t.id === id)) handles.current.delete(id)
+  handleOf(tabs.active)
+  /** The note showing. */
+  const note = useRef({
+    get current() {
+      return handles.current.get(now.current.tabs.active)?.current ?? null
+    },
+  }).current
+  const saveAll = useCallback(async () => {
+    await Promise.all([...handles.current.values()].map((h) => h.current?.save()))
+  }, [])
   const savedWs = useRef('')
 
   const fail = useCallback((e: unknown) => setError((e as Error).message), [])
@@ -79,22 +102,42 @@ export function Shell({ app }: { app: AppState }) {
 
   // ---- workspace: where you were, kept in the vault so it follows you
 
-  /** What's folded in each note, as things are now in the open one. */
+  /** What's folded in each note, as things are now in the open ones. */
   const withFolds = (saved: Workspace['folds']) => {
-    const path = now.current.target?.path
-    if (!path || !note.current) return saved
-    const { [path]: _, ...rest } = saved
-    const mine = note.current.folds()
-    return mine.length ? { ...rest, [path]: mine } : rest
+    const next = { ...saved }
+    for (const t of now.current.tabs.list) {
+      const h = handles.current.get(t.id)?.current
+      if (!h || !t.target) continue
+      const mine = h.folds()
+      if (mine.length) next[t.target.path] = mine
+      else delete next[t.target.path]
+    }
+    return next
   }
 
   const saveWorkspace = useCallback(async () => {
     const { ws, target } = now.current
     if (!ws) return
-    const at = note.current?.position()
+    const places = now.current.tabs.list.flatMap((t) => {
+      if (!t.target) return []
+      const at = handles.current.get(t.id)?.current?.position()
+      return {
+        path: t.target.path,
+        cursor: at?.cursor ?? t.target.offset ?? 0,
+        scroll: at?.scroll ?? t.target.scroll ?? 0,
+      }
+    })
+    const here = places.find((p) => p.path === target?.path)
     const exists = new Set(files.current.list.map((f) => f.path))
     const folds = Object.fromEntries(Object.entries(withFolds(ws.folds)).filter(([p]) => exists.has(p)))
-    const next = { ...ws, folds, lastFile: target?.path ?? null, cursor: at?.cursor ?? 0, scroll: at?.scroll ?? 0 }
+    const next = {
+      ...ws,
+      folds,
+      tabs: places,
+      lastFile: target?.path ?? null,
+      cursor: here?.cursor ?? 0,
+      scroll: here?.scroll ?? 0,
+    }
     const json = JSON.stringify(next)
     if (json === savedWs.current) return
     savedWs.current = json
@@ -105,7 +148,7 @@ export function Shell({ app }: { app: AppState }) {
     if (!ready) return
     const t = setTimeout(() => void saveWorkspace().catch(() => {}), 2000)
     return () => clearTimeout(t)
-  }, [ws, target?.path, ready])
+  }, [ws, tabs, ready])
 
   /** A day's note wherever it's filed, or where it will go once written. */
   const dayPath = (d: Date, n: DailyNames = now.current.settings) =>
@@ -114,27 +157,16 @@ export function Shell({ app }: { app: AppState }) {
       n,
     ).get(isoDate(d)) ?? dailyPath(n, d)
 
-  const open = useCallback((t: Target, how: 'push' | 'replace' | 'rename' | 'back' | 'forward' = 'push') => {
-    const { target: cur } = now.current
+  const open = useCallback((t: Target, how: How = 'push') => {
     setError(null)
-    if (how !== 'rename' && !files.current.list.some((f) => f.path === t.path)) {
+    if (!files.current.list.some((f) => f.path === t.path)) {
       // Not written yet, or it's been filed somewhere else since.
       const day = dateOfDaily(now.current.settings, t.path)
       if (day) t = { ...t, path: dayPath(day) }
     }
-    if (cur && cur.path !== t.path) {
-      setStacks((s) =>
-        how === 'push'
-          ? { back: [...s.back, cur.path].slice(-100), forward: [] }
-          : how === 'back'
-            ? { back: s.back.slice(0, -1), forward: [...s.forward, cur.path] }
-            : how === 'forward'
-              ? { back: [...s.back, cur.path], forward: s.forward.slice(0, -1) }
-              : s,
-      )
-    }
-    const folds = how === 'rename' ? null : withFolds(now.current.ws?.folds ?? {})
-    setTarget({ ...t, id: cur && (cur.path === t.path || how === 'rename') ? cur.id : ++nextId })
+    void note.current?.save()
+    const folds = withFolds(now.current.ws?.folds ?? {})
+    setTabs((s) => openIn(s, t, how))
     setWs((w) => {
       const dirs = t.path
         .split('/')
@@ -142,14 +174,40 @@ export function Shell({ app }: { app: AppState }) {
         .map((_, i, a) => a.slice(0, i + 1).join('/'))
       return {
         ...w,
-        folds: folds ?? w.folds,
+        folds,
         recent: [t.path, ...w.recent.filter((p) => p !== t.path)].slice(0, 30),
         expanded: [...new Set([...w.expanded, ...dirs])],
       }
     })
   }, [])
 
-  const openDay = useCallback((d: Date) => open({ path: dayPath(d) }), [])
+  const openDay = useCallback((d: Date, tab = false) => open({ path: dayPath(d) }, tab ? 'tab' : 'push'), [])
+
+  const showTab = (id: number) => {
+    if (id === now.current.tabs.active) return
+    void note.current?.save()
+    setTabs((s) => (s.list.some((t) => t.id === id) ? { ...s, active: id } : s))
+    const path = now.current.tabs.list.find((t) => t.id === id)?.target?.path
+    if (path) setWs((w) => ({ ...w, recent: [path, ...w.recent.filter((p) => p !== path)].slice(0, 30) }))
+  }
+  const shutTabs = (ids: number[], reopenable = true) => {
+    // Leaving a note saves it, and what's folded in it.
+    const folds = withFolds(now.current.ws.folds)
+    setWs((w) => ({ ...w, folds }))
+    setTabs((s) => closeTabs(s, ids, reopenable))
+  }
+  const reopenTab = () => {
+    const { closed } = now.current.tabs
+    const path = closed.findLast((p) => files.current.list.some((f) => f.path === p))
+    if (!path) return
+    setTabs((s) => ({ ...s, closed: s.closed.filter((p) => p !== path) }))
+    open({ path }, 'tab')
+  }
+  const newTab = () => {
+    void note.current?.save()
+    setTabs(blankTab)
+    setOverlay({ kind: 'open' })
+  }
 
   useEffect(() => {
     void (async () => {
@@ -160,8 +218,25 @@ export function Shell({ app }: { app: AppState }) {
       setWs(w)
       savedWs.current = JSON.stringify(w)
       now.current.settings = s
-      if (s.openDailyOnUnlock || !w.lastFile) openDay(new Date())
-      else open({ path: w.lastFile, offset: w.cursor, scroll: w.scroll })
+      const known = (p: string) => files.current.list.some((f) => f.path === p) || !!dateOfDaily(s, p)
+      const saved = w.tabs.filter((t) => known(t.path))
+      const last = w.lastFile && known(w.lastFile) ? w.lastFile : null
+      // Versions before tabs only note the last file.
+      if (last && !saved.some((t) => t.path === last)) saved.push({ path: last, cursor: w.cursor, scroll: w.scroll })
+      const places = saved.map((t) => ({ path: t.path, offset: t.cursor, scroll: t.scroll }))
+      let start = newTabs(
+        places,
+        places.findIndex((t) => t.path === last),
+      )
+      if (s.openDailyOnUnlock || !last) {
+        // Today takes the place of an earlier day, so days don't pile up.
+        const path = dayPath(new Date(), s)
+        const earlier = start.list.find((t) => t.target && dateOfDaily(s, t.target.path))
+        if (earlier && !start.list.some((t) => t.target?.path === path))
+          start = { ...replaceIn(start, earlier.id, path), active: earlier.id }
+        else start = openIn(start, { path }, 'tab')
+      }
+      setTabs(start)
       setSync(await api.syncStatus())
       setReady(true)
     })().catch(fail)
@@ -180,7 +255,7 @@ export function Shell({ app }: { app: AppState }) {
       }),
       on('flush', async () => {
         try {
-          await note.current?.save()
+          await saveAll()
           clearTimeout(patchTimer.current)
           if (Object.keys(pendingPatch.current).length) await api.setSettings(pendingPatch.current)
           await saveWorkspace()
@@ -193,8 +268,6 @@ export function Shell({ app }: { app: AppState }) {
       for (const off of offs) off()
     }
   }, [])
-
-  const saveNote = useCallback(async () => note.current?.save(), [])
 
   // Midnight, and the "synced 3 min ago" text.
   useEffect(() => {
@@ -211,11 +284,17 @@ export function Shell({ app }: { app: AppState }) {
     }
     const events = ['keydown', 'mousemove', 'mousedown', 'wheel'] as const
     for (const e of events) window.addEventListener(e, ping, { passive: true })
-    const blur = () => void note.current?.save()
+    const blur = () => void saveAll()
+    // On Linux the middle button pastes. Clicking a tab or a file with it shouldn't also paste into the note.
+    const middle = (e: MouseEvent) => {
+      if (e.button === 1 && !(e.target as Element).closest('input, textarea, .cm-content')) e.preventDefault()
+    }
+    window.addEventListener('mouseup', middle)
     window.addEventListener('blur', blur)
     return () => {
       for (const e of events) window.removeEventListener(e, ping)
       window.removeEventListener('blur', blur)
+      window.removeEventListener('mouseup', middle)
     }
   }, [])
 
@@ -230,23 +309,23 @@ export function Shell({ app }: { app: AppState }) {
       fail(e)
     }
   }
-  const createNamed = async (name: string) => {
+  const createNamed = async (name: string, tab = false) => {
     try {
       const path = checkName(name.replace(/\.md$/i, '')) + '.md'
       const day = dayNamed(daily, path.slice(0, -3)) ?? dateOfDaily(daily, path)
-      if (day) return openDay(day)
+      if (day) return openDay(day, tab)
       await api.createNote(path, '')
       await refresh()
-      open({ path })
+      open({ path }, tab ? 'tab' : 'push')
     } catch (e) {
       fail(e)
     }
   }
-  const followLink = (t: string, heading: string) => {
+  const followLink = (t: string, heading: string, tab = false) => {
     if (!t) return target && open({ path: target.path, heading })
     const path = files.current.resolver.resolve(t)
-    if (path) open({ path, heading: heading || undefined })
-    else void createNamed(t)
+    if (path) open({ path, heading: heading || undefined }, tab ? 'tab' : 'push')
+    else void createNamed(t, tab)
   }
   const under = (folder: string) => index.list.map((f) => f.path).filter((p) => p.startsWith(folder + '/'))
 
@@ -284,41 +363,48 @@ export function Shell({ app }: { app: AppState }) {
   }
   const applyMoves = async (moves: [string, string][]) => {
     const map = new Map(moves)
-    const openPath = now.current.target?.path
-    if (note.current && openPath && map.has(openPath))
-      await note.current.move(map.get(openPath)!, () => api.rename(moves))
-    else {
-      await note.current?.save()
-      await api.rename(moves)
+    await saveAll()
+    // Each open note that's moving holds its saves until the files have their new names.
+    let run = () => api.rename(moves)
+    for (const t of now.current.tabs.list) {
+      const h = handles.current.get(t.id)?.current
+      const to = t.target && map.get(t.target.path)
+      if (!h || !to) continue
+      const next = run
+      run = () => h.move(to, next)
     }
+    await run()
     await refresh()
     const fix = (p: string) => map.get(p) ?? p
-    setStacks((s) => ({ back: s.back.map(fix), forward: s.forward.map(fix) }))
+    setTabs((s) => renameIn(s, fix))
     setWs((w) => ({
       ...w,
       recent: w.recent.map(fix),
       folds: Object.fromEntries(Object.entries(w.folds).map(([p, k]) => [fix(p), k])),
     }))
-    const cur = now.current.target
-    if (cur && map.has(cur.path)) open({ path: map.get(cur.path)! }, 'rename')
   }
 
+  /** Days with nothing written have no file to move, so their tabs just go to where they'd be now. */
+  const refileDays = (next: DailyNames) =>
+    setTabs((s) =>
+      s.list.reduce((all, t) => {
+        const day = t.target && dateOfDaily(daily, t.target.path)
+        if (!day || files.current.list.some((f) => f.path === t.target!.path)) return all
+        return replaceIn(all, t.id, dayPath(day, next))
+      }, s),
+    )
   const useForDaily = async (dailyFolder: string) => {
-    const cur = now.current.target
-    const day = cur && dateOfDaily(daily, cur.path)
-    await note.current?.save()
+    await saveAll()
     await refresh()
     setSettings(await api.setSettings({ dailyFolder }))
-    // A day with nothing written yet belongs in the new folder.
-    if (day && !files.current.list.some((f) => f.path === cur.path))
-      open({ path: dayPath(day, { ...daily, dailyFolder }) }, 'replace')
+    refileDays({ ...daily, dailyFolder })
   }
 
   /** Changes how daily notes are named, taking the existing ones along so the calendar still finds them. */
   const changeDailyFormat = async (dailyFormat: string) => {
     if (dailyFormat === daily.dailyFormat) return
     const next = { ...daily, dailyFormat }
-    await note.current?.save()
+    await saveAll()
     const list = await api.list()
     const { moves, blocked } = planFormat(
       list.map((f) => f.path),
@@ -326,12 +412,9 @@ export function Shell({ app }: { app: AppState }) {
       dailyFormat,
     )
     const apply = async () => {
-      const cur = now.current.target
-      const day = cur && dateOfDaily(daily, cur.path)
       if (moves.length) await applyMoves(moves)
       setSettings(await api.setSettings({ dailyFormat }))
-      // A day with nothing written yet has no file to rename, so just reopen it.
-      if (day && !list.some((f) => f.path === cur.path)) open({ path: dailyPath(next, day) }, 'replace')
+      refileDays(next)
     }
     if (!moves.length && !blocked.length) return apply().catch(fail)
     const n = moves.length
@@ -373,10 +456,11 @@ export function Shell({ app }: { app: AppState }) {
     const { path } = items[0]!
     const name = isMarkdown(path) ? titleOf(path) : basename(path)
     try {
-      await note.current?.save()
+      await saveAll()
       await api.remove(paths)
       const open = target && paths.includes(target.path) ? target.path : null
-      if (open) setTarget(null)
+      const shut = now.current.tabs.list.filter((t) => t.target && paths.includes(t.target.path)).map((t) => t.id)
+      if (shut.length) shutTabs(shut, false)
       setUndo({ text: `Moved ${items.length > 1 ? `${items.length} items` : name} to the trash`, paths, open })
       await refresh()
     } catch (e) {
@@ -387,7 +471,7 @@ export function Shell({ app }: { app: AppState }) {
     await api.undelete(paths)
     setUndo(null)
     await refresh()
-    if (show) open({ path: show })
+    if (show) open({ path: show }, 'tab')
   }
   useEffect(() => {
     if (!undo) return
@@ -396,19 +480,19 @@ export function Shell({ app }: { app: AppState }) {
   }, [undo])
 
   const go = (dir: 'back' | 'forward') => {
-    const p = now.current.stacks[dir].at(-1)
+    const p = activeTab(now.current.tabs)[dir].at(-1)
     if (p) open({ path: p }, dir)
   }
 
-  const gone = async (path: string) => {
+  const gone = async (id: number, path: string) => {
     const to = await api.movedTo(path).catch(() => null)
-    if (now.current.target?.path !== path) return
-    if (to && to !== path) open({ path: to }, 'replace')
-    else setTarget(null)
+    if (now.current.tabs.list.find((t) => t.id === id)?.target?.path !== path) return
+    if (to && to !== path) setTabs((s) => replaceIn(s, id, to))
+    else setTabs((s) => closeTabs(s, [id], false))
   }
 
   const startExport = (scope: ExportScope) => {
-    void note.current?.save()
+    void saveAll()
     setOverlay({ kind: 'export', scope })
   }
   const changeSettings = (patch: Partial<S>) => {
@@ -470,11 +554,16 @@ export function Shell({ app }: { app: AppState }) {
       if (k === 't') return run(() => openDay(new Date()))
       if (k === ',') return run(() => setOverlay({ kind: 'settings', tab: 'appearance' }))
       if (k === '\\') return run(toggleSidebar)
+      if (k === 'w') return run(() => shutTabs([tabs.active]))
+      if (/^[1-9]$/.test(k)) {
+        // 9 is the last one, however many there are.
+        const t = k === '9' ? tabs.list.at(-1) : tabs.list[Number(k) - 1]
+        return run(() => t && showTab(t.id))
+      }
       if (k === 's')
         return run(
           () =>
-            void note.current
-              ?.save()
+            void saveAll()
               .then(() => (sync.state === 'off' ? undefined : api.syncNow()))
               .catch(() => {}),
         )
@@ -487,6 +576,10 @@ export function Shell({ app }: { app: AppState }) {
     if (document.querySelector('dialog[open]')) return
     if (m && e.shiftKey && k === 'f') return run(() => setOverlay({ kind: 'search', q: '' }))
     if (m && e.shiftKey && k === 'o') return run(toggleOutline)
+    if (m && e.shiftKey && k === 't') return run(reopenTab)
+    if (e.ctrlKey && k === 'tab') return run(() => showTab(stepTab(tabs, e.shiftKey ? -1 : 1)))
+    if (e.ctrlKey && (k === 'pageup' || k === 'pagedown'))
+      return run(() => showTab(stepTab(tabs, k === 'pageup' ? -1 : 1)))
     if (e.key === 'F2' && target && !(e.target as HTMLElement).closest('.tree'))
       return run(() => renameDialog(target.path, false))
     if (isMac ? m && k === '[' : e.altKey && e.key === 'ArrowLeft') return run(() => go('back'))
@@ -564,7 +657,7 @@ export function Shell({ app }: { app: AppState }) {
               trashed={trash.length}
               setExpanded={(expanded) => setWs((w) => ({ ...w, expanded }))}
               actions={{
-                open: (path) => open({ path }),
+                open: (path, tab) => open({ path }, tab ? 'tab' : 'push'),
                 import: () => setOverlay({ kind: 'import' }),
                 newNote: (f) => void newNote(f),
                 newFolder,
@@ -601,6 +694,15 @@ export function Shell({ app }: { app: AppState }) {
         </aside>
       )}
       <main>
+        {tabs.list.length > 1 && (
+          <TabBar
+            tabs={tabs}
+            onPick={showTab}
+            onClose={shutTabs}
+            onMove={(id, to) => setTabs((s) => moveTab(s, id, to))}
+            onNew={newTab}
+          />
+        )}
         <header className="bar">
           <IconButton
             icon="sidebar"
@@ -610,13 +712,13 @@ export function Shell({ app }: { app: AppState }) {
           <IconButton
             icon="left"
             label={isMac ? 'Back (⌘[)' : 'Back (Alt+Left)'}
-            disabled={!stacks.back.length}
+            disabled={!back.length}
             onClick={() => go('back')}
           />
           <IconButton
             icon="right"
             label={isMac ? 'Forward (⌘])' : 'Forward (Alt+Right)'}
-            disabled={!stacks.forward.length}
+            disabled={!forward.length}
             onClick={() => go('forward')}
           />
           <button className="where" onClick={() => setOverlay({ kind: 'open' })} title={`Open a note (${mod}O)`}>
@@ -630,6 +732,7 @@ export function Shell({ app }: { app: AppState }) {
           {target && isMarkdown(target.path) && (
             <IconButton icon="outline" label={`Outline (${mod}Shift+O)`} pressed={ws.outline} onClick={toggleOutline} />
           )}
+          {tabs.list.length === 1 && target && <IconButton icon="plus" label="New tab" onClick={newTab} />}
           {!ws.sidebar && <IconButton icon="lock" label={`Lock the vault (${mod}L)`} onClick={lock} />}
           {/* A day with nothing written has no file yet, so there's nothing to act on. */}
           {info && (
@@ -649,31 +752,40 @@ export function Shell({ app }: { app: AppState }) {
             <IconButton icon="close" label="Dismiss" onClick={() => setError(null)} />
           </p>
         )}
-        {target ? (
-          <NoteView
-            target={target}
-            settings={settings}
-            index={index}
-            handle={note}
-            folds={ws.folds[target.path] ?? []}
-            outline={ws.outline && isMarkdown(target.path)}
-            onOutline={toggleOutline}
-            onOpen={open}
-            onLink={followLink}
-            onTag={(q) => setOverlay({ kind: 'search', q })}
-            onRename={(p, to) => moveTo(p, false, checkName(to))}
-            onGone={(p) => void gone(p)}
-            onDay={(n) => day && openDay(new Date(day.getFullYear(), day.getMonth(), day.getDate() + n))}
-            onError={setError}
-          />
-        ) : (
-          <div className="blank">
-            <button className="primary" onClick={() => openDay(new Date())}>
-              Write today’s note
-            </button>
-            <button onClick={() => setOverlay({ kind: 'open' })}>Open a note</button>
-          </div>
-        )}
+        <div className="pages">
+          {tabs.list.map(
+            (t) =>
+              t.target &&
+              handles.current.has(t.id) && (
+                <NoteView
+                  key={t.id}
+                  target={t.target}
+                  active={t.id === tabs.active}
+                  settings={settings}
+                  index={index}
+                  handle={handleOf(t.id)}
+                  folds={ws.folds[t.target.path] ?? []}
+                  outline={ws.outline && isMarkdown(t.target.path)}
+                  onOutline={toggleOutline}
+                  onOpen={(x, tab) => open(x, tab ? 'tab' : 'push')}
+                  onLink={followLink}
+                  onTag={(q) => setOverlay({ kind: 'search', q })}
+                  onRename={(p, to) => moveTo(p, false, checkName(to))}
+                  onGone={(p) => void gone(t.id, p)}
+                  onDay={(n) => day && openDay(new Date(day.getFullYear(), day.getMonth(), day.getDate() + n))}
+                  onError={setError}
+                />
+              ),
+          )}
+          {!target && (
+            <div className="blank">
+              <button className="primary" onClick={() => openDay(new Date())}>
+                Write today’s note
+              </button>
+              <button onClick={() => setOverlay({ kind: 'open' })}>Open a note</button>
+            </div>
+          )}
+        </div>
       </main>
       {sorting && <ContextMenu at={sorting} items={sorting.items} onClose={() => setSorting(null)} />}
       {menu && target && (
@@ -701,18 +813,18 @@ export function Shell({ app }: { app: AppState }) {
         <QuickOpen
           list={index.list}
           recent={ws.recent}
-          onOpen={(path) => open({ path })}
-          onCreate={(n) => void createNamed(n)}
+          onOpen={(path, tab) => open({ path }, tab ? 'tab' : 'push')}
+          onCreate={(n, tab) => void createNamed(n, tab)}
           onClose={overlayClose}
         />
       )}
       {overlay?.kind === 'search' && (
         <Search
-          save={saveNote}
+          save={saveAll}
           initial={overlay.q}
           list={index.list}
           daily={daily}
-          onOpen={(path, offset) => open({ path, offset })}
+          onOpen={(path, offset, tab) => open({ path, offset }, tab ? 'tab' : 'push')}
           onClose={overlayClose}
         />
       )}
@@ -727,7 +839,7 @@ export function Shell({ app }: { app: AppState }) {
         />
       )}
       {overlay?.kind === 'tags' && (
-        <Tags save={saveNote} onPick={(q) => setOverlay({ kind: 'search', q })} onClose={overlayClose} />
+        <TagList save={saveAll} onPick={(q) => setOverlay({ kind: 'search', q })} onClose={overlayClose} />
       )}
       {overlay?.kind === 'trash' && (
         <Trash
@@ -783,7 +895,6 @@ export function Shell({ app }: { app: AppState }) {
   }
 }
 
-let nextId = 0
 const pendingPatch = { current: {} as Partial<S> }
 const patchTimer = { current: undefined as ReturnType<typeof setTimeout> | undefined }
 

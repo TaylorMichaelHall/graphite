@@ -11,7 +11,7 @@ import { ContextMenu, Icon, isMac } from './ui.tsx'
 import { useDrag } from './useDrag.ts'
 
 export interface TreeActions {
-  open(path: string): void
+  open(path: string, tab?: boolean): void
   import(): void
   newNote(folder: string): void
   newFolder(parent: string): void
@@ -213,7 +213,7 @@ export function Tree({
     else if (e.key === 'ArrowLeft' && r) {
       if (r.open) fold(r.path, false)
       else if (dirname(r.path)) go(at.get(`${dirname(r.path)}/`)!)
-    } else if (e.key === 'Enter' && r) activate(r)
+    } else if (e.key === 'Enter' && r) m && !r.folder ? actions.open(r.path, true) : activate(r)
     else if (e.key === ' ' && r) toggle(r.key)
     else if (e.key === 'Escape') clear()
     else if (e.key === 'F2' && r) actions.rename(r.path, r.folder)
@@ -258,6 +258,7 @@ export function Tree({
         { label: 'Move to trash', run: () => trash(items) },
       ])
     popup(e, [
+      { label: 'Open in new tab', run: () => actions.open(path, true) },
       { label: 'Rename or move', run: () => actions.rename(path, false) },
       { label: 'Earlier versions', run: () => actions.history(path) },
       ...(isMarkdown(path) ? [{ label: 'Export…', run: () => actions.export(path, false) }] : []),
@@ -317,6 +318,7 @@ export function Tree({
                   style={{ top: (view.from + n) * ROW, paddingLeft: (r.folder ? 8 : 26) + r.depth * 14 }}
                   title={r.path}
                   onClick={(e) => click(e, r)}
+                  onAuxClick={(e) => e.button === 1 && !r.folder && actions.open(r.path, true)}
                   onPointerDown={(e) =>
                     start(e, () => {
                       if (!picked.has(r.key)) clear()

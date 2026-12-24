@@ -594,6 +594,71 @@ main {
   flex-direction: column;
   background: var(--paper);
 }
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 6px 8px 0;
+  background: var(--desk);
+}
+.strip {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tab {
+  display: flex;
+  align-items: center;
+  width: 190px;
+  flex: 0 1 auto;
+  min-width: 112px;
+  border-radius: 7px 7px 0 0;
+  color: var(--lead);
+}
+.tab.on {
+  background: var(--paper);
+  color: var(--ink);
+}
+.tab button,
+.tab button:hover {
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.tab [role="tab"] {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 2px 7px 12px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab .close {
+  display: grid;
+  padding: 4px;
+  margin-right: 5px;
+  border-radius: 4px;
+  opacity: 0;
+}
+.tab .close .icon {
+  width: 11px;
+  height: 11px;
+}
+.tab:hover .close,
+.tab.on .close,
+.tab .close:focus-visible {
+  opacity: 0.75;
+}
+.tab .close:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.tab:not(.on):hover {
+  background: color-mix(in srgb, var(--paper) 55%, transparent);
+}
 .bar {
   display: flex;
   align-items: center;
@@ -633,11 +698,20 @@ main {
   overflow: auto;
   scrollbar-gutter: stable;
 }
-.page {
+.pages {
   flex: 1;
   min-height: 0;
-  display: flex;
   position: relative;
+}
+.page,
+.blank {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+/* Still laid out, so a note looks exactly the same when its tab is shown again. */
+.page[hidden] {
+  visibility: hidden;
 }
 .page > .note {
   min-width: 0;
@@ -762,8 +836,6 @@ main {
   -webkit-box-orient: vertical;
 }
 .blank {
-  flex: 1;
-  display: flex;
   gap: 10px;
   align-items: center;
   justify-content: center;

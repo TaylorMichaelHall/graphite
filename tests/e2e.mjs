@@ -602,6 +602,202 @@ async function folding() {
   await d.close()
 }
 
+async function tabbing() {
+  const d = await launch('tabbing')
+  const { page } = d
+  await create(d)
+  const LONG_NOTE = `See [[Beta]].\n\n${'A paragraph.\n\n'.repeat(150)}The end`
+  await call(page, 'createNote', 'Alpha.md', LONG_NOTE)
+  await call(page, 'createNote', 'Beta.md', 'beta text')
+  await call(page, 'createNote', 'Gamma.md', 'gamma text')
+  await call(page, 'createNote', 'sub/Delta.md', 'delta text about pears')
+  await page.waitForSelector('.tree >> text="Gamma"')
+  const row = (p) => page.locator(`.tree [data-key="${p}"]`)
+  const names = async () => (await page.locator('.tab').allInnerTexts()).map((t) => t.trim())
+  const on = () => page.locator('.tab.on').innerText()
+  const where = () => page.locator('.where').innerText()
+  const shown = () => page.locator('.page:not([hidden]) .cm-content')
+  /** The text in the visible editor, whichever tab it's in. */
+  const doc = () => shown().evaluate((c) => (c.cmTile ?? c.cmView).view.state.doc.toString())
+  const is = (list, active) =>
+    until(`tabs ${list}, ${active}`, async () => (await names()).join() === list && (await on()) === active)
+
+  // One note, no tab bar. A middle click in the file list adds a tab.
+  await openNote(page, 'Alpha')
+  assert.equal(await page.locator('.tab').count(), 0)
+  await row('Beta.md').click({ button: 'middle' })
+  await is('Alpha,Beta', 'Beta')
+  await until('Beta', async () => (await doc()) === 'beta text')
+  await row('Gamma.md').click({ button: 'right' })
+  await page.click('.menu >> text="Open in new tab"')
+  await is('Alpha,Beta,Gamma', 'Gamma')
+
+  // Undo, the cursor and the scroll position survive a trip to another tab.
+  await page.click('.tab >> text="Alpha"')
+  await until('Alpha', async () => (await doc()) === LONG_NOTE)
+  await until('focus follows', () =>
+    page.evaluate(() => document.activeElement.closest('.page:not([hidden]) .cm-content')),
+  )
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(' of it')
+  const scroll = () => page.locator('.page:not([hidden]) .note').evaluate((e) => e.scrollTop)
+  await until('scrolled', async () => (await scroll()) > 1000)
+  await page.waitForTimeout(100)
+  const top = await scroll()
+  await page.keyboard.press('Control+Tab')
+  await is('Alpha,Beta,Gamma', 'Beta')
+  await until('saved on leaving', async () => (await text(page, 'Alpha.md')).endsWith('The end of it'))
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type('!')
+  await page.keyboard.press('Control+Shift+Tab')
+  await is('Alpha,Beta,Gamma', 'Alpha')
+  await until('same place', async () => Math.abs((await scroll()) - top) < 3)
+  await page.keyboard.type('.')
+  assert((await doc()).endsWith('The end of it.'), 'same cursor')
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Control+z')
+  await until('undone', async () => (await doc()) === LONG_NOTE)
+  await until('only the note being written in changes', async () => (await text(page, 'Beta.md')) === 'beta text!')
+  await shot(page, 'tabs')
+
+  // Links: Ctrl+click opens a tab, or goes to the one there is. A plain click stays in this tab.
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Control+2')
+  await page.keyboard.press('Control+w')
+  await is('Alpha,Gamma', 'Gamma')
+  await page.click('.tab >> text="Alpha"')
+  await shown()
+    .locator('.cm-wikilink')
+    .click({ modifiers: ['Control'] })
+  await is('Alpha,Beta,Gamma', 'Beta')
+  await page.click('.tab >> text="Alpha"')
+  await shown().locator('.cm-wikilink').click({ button: 'middle' })
+  await is('Alpha,Beta,Gamma', 'Beta')
+  await page.keyboard.press('Control+w')
+  await page.keyboard.press('Control+1')
+  await shown().locator('.cm-wikilink').click()
+  await is('Beta,Gamma', 'Beta')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await is('Alpha,Gamma', 'Alpha')
+  await page.keyboard.press('Control+Shift+T')
+  await is('Alpha,Beta,Gamma', 'Beta')
+
+  // Search and quick open: Ctrl+Enter for a new tab, and a match in an open note is gone to there.
+  await page.keyboard.press('Control+Shift+F')
+  await page.keyboard.type('pears')
+  await page.waitForSelector('.snippet mark')
+  await page.keyboard.press('Control+Enter')
+  await is('Alpha,Beta,Delta,Gamma', 'Delta')
+  await page.keyboard.press('Control+Shift+F')
+  await page.keyboard.type('"the end"')
+  await page.waitForSelector('.snippet mark')
+  await page.keyboard.press('Enter')
+  await is('Alpha,Beta,Delta,Gamma', 'Alpha')
+  await until('at the match', async () => (await scroll()) > 1000)
+  assert(await shown().locator('.cm-line', { hasText: 'The end' }).isVisible())
+  await page.click('button[aria-label="New tab"]')
+  await page.waitForSelector('dialog[open]')
+  await shot(page, 'tab-new')
+  await page.keyboard.type('Gam')
+  await page.waitForTimeout(80)
+  await page.keyboard.press('Enter')
+  await is('Alpha,Beta,Delta,Gamma', 'Gamma')
+
+  // Dragging one along.
+  const box = async (t) => page.locator('.tab', { hasText: t }).boundingBox()
+  const from = await box('Gamma')
+  const to = await box('Alpha')
+  await page.mouse.move(from.x + 30, from.y + 12)
+  await page.mouse.down()
+  await page.mouse.move(to.x + 20, to.y + 12, { steps: 25 })
+  await page.mouse.up()
+  await is('Gamma,Alpha,Beta,Delta', 'Gamma')
+
+  // Renaming, moving and deleting reach every tab, also one with unsaved typing.
+  await page.click('.tab >> text="Delta"')
+  await shown().click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(', and plums')
+  await page.click('.tab >> text="Gamma"')
+  await row('sub/').click({ button: 'right' })
+  await page.click('.menu >> text="Rename or move"')
+  await page.fill('.small input', 'fruit')
+  await page.click('.small >> text="Rename"')
+  await until('moved', async () => (await text(page, 'fruit/Delta.md')) === 'delta text about pears, and plums')
+  await page.click('.tab >> text="Delta"')
+  await until('its tab followed', async () => (await where()) === 'fruit/Delta.md')
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type('.')
+  await until('and still saves', async () => (await text(page, 'fruit/Delta.md')).endsWith('plums.'))
+  await row('Beta.md').click({ button: 'right' })
+  await page.click('.menu >> text="Move to trash"')
+  await is('Gamma,Alpha,Delta', 'Delta')
+  await page.click('button[aria-label="Note actions"]')
+  await page.click('.menu >> text="Move to trash"')
+  await is('Gamma,Alpha', 'Alpha')
+  await page.click('.toast >> text="Undo"')
+  await is('Gamma,Alpha,Delta', 'Delta')
+
+  // A note changed or removed from elsewhere while its tab is in the background.
+  const g = await call(page, 'readText', 'Gamma.md')
+  await call(page, 'saveText', 'Gamma.md', 'gamma from elsewhere', g.blob)
+  await page.click('.tab >> text="Gamma"')
+  await until('picked up', async () => (await doc()) === 'gamma from elsewhere')
+  await call(page, 'remove', ['Alpha.md'])
+  await is('Gamma,Delta', 'Gamma')
+
+  // A day with nothing written has a tab too, and today isn't opened twice.
+  await page.keyboard.press('Control+n')
+  await until('naming', async () => /^Untitled/.test(await on()))
+  await page.keyboard.type('Epsilon')
+  await page.keyboard.press('Enter')
+  await is('Epsilon,Delta', 'Epsilon')
+  await page.locator('.day.today').click({ modifiers: ['Control'] })
+  await until('today', async () => (await names()).length === 3)
+  const today = await on()
+  await page.click('.tab >> text="Delta"')
+  await page.keyboard.press('Control+t')
+  await until('back to today', async () => (await on()) === today && (await names()).length === 3)
+  await call(page, 'setSettings', { theme: 'dark' })
+  await page.waitForTimeout(150)
+  await shot(page, 'tabs-dark')
+
+  // Everything typed is there after locking, and so are the tabs.
+  await page.click('.tab >> text="Epsilon"')
+  await shown().click()
+  await page.keyboard.type('last words')
+  await page.click('.tab >> text="Delta"')
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(' Done')
+  const pid = await processId(d)
+  await inWindow(d, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true }))`)
+  await until(
+    'locked',
+    async () => (await processId(d)) !== pid && (await inWindow(d, `!!document.querySelector('form.unlock')`)),
+  )
+  assert.deepEqual(d.errors, [])
+  await d.close()
+
+  const again = await start('tabbing', packaged)
+  await unlock(again)
+  const two = again.page
+  const list = async () => (await two.locator('.tab').allInnerTexts()).map((t) => t.trim()).join()
+  await until(
+    'tabs restored',
+    async () => (await list()) === `Epsilon,${today},Delta` || (await list()) === `Epsilon,Delta,${today}`,
+  )
+  assert.equal(await two.locator('.tab.on').innerText(), 'Delta')
+  await until('text kept', async () => (await editorText(two)).endsWith('plums. Done'))
+  assert.equal(await two.locator('.cm-content').count(), 1, 'the others wait until they’re looked at')
+  assert.equal(await text(two, 'Epsilon.md'), 'last words')
+
+  // Closing the last tab leaves none, without closing the window.
+  for (let i = 0; i < 4; i++) await two.keyboard.press('Control+w')
+  await two.waitForSelector('.blank')
+  assert.deepEqual(again.errors, [])
+  await again.close()
+}
+
 async function secrecy() {
   const d = await launch('secrecy')
   const { page } = d
@@ -1141,6 +1337,7 @@ async function organizing() {
 }
 
 const all = {
+  tabbing,
   editing,
   marking,
   folding,

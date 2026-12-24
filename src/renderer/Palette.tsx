@@ -8,7 +8,7 @@ import type { TagInfo } from '../shared/tags.ts'
 import type { FileInfo, SearchHit } from '../shared/types.ts'
 import { SEARCH_LIMIT } from '../shared/types.ts'
 import { api } from './api.ts'
-import { Modal } from './ui.tsx'
+import { Modal, wantsTab } from './ui.tsx'
 
 /** Scores a loose match, or returns -1. Runs of letters and word starts count for more. */
 export function fuzzy(query: string, text: string): number {
@@ -37,8 +37,8 @@ export function QuickOpen({
 }: {
   list: FileInfo[]
   recent: string[]
-  onOpen: (p: string) => void
-  onCreate: (name: string) => void
+  onOpen: (p: string, tab: boolean) => void
+  onCreate: (name: string, tab: boolean) => void
   onClose: () => void
 }) {
   const [q, setQ] = useState('')
@@ -57,10 +57,10 @@ export function QuickOpen({
   }, [q, list, recent])
   const canCreate = q.trim() && !results.some((f) => titleOf(f.path).toLowerCase() === q.trim().toLowerCase())
   const count = results.length + (canCreate ? 1 : 0)
-  const choose = (n: number) => {
+  const choose = (n: number, tab: boolean) => {
     if (n >= count) return
     onClose()
-    results[n] ? onOpen(results[n].path) : onCreate(q.trim())
+    results[n] ? onOpen(results[n].path, tab) : onCreate(q.trim(), tab)
   }
   return (
     <Modal onClose={onClose} className="palette" label="Open a note">
@@ -78,13 +78,17 @@ export function QuickOpen({
       />
       <ul role="listbox" id="picks">
         {results.map((f, n) => (
-          <Option key={f.path} on={n === i} hover={() => setI(n)} pick={() => choose(n)}>
+          <Option key={f.path} on={n === i} hover={() => setI(n)} pick={(tab) => choose(n, tab)}>
             <span>{isMarkdown(f.path) ? titleOf(f.path) : basename(f.path)}</span>
             <small>{dirname(f.path)}</small>
           </Option>
         ))}
         {canCreate && (
-          <Option on={i === results.length} hover={() => setI(results.length)} pick={() => choose(results.length)}>
+          <Option
+            on={i === results.length}
+            hover={() => setI(results.length)}
+            pick={(tab) => choose(results.length, tab)}
+          >
             <span>Create “{q.trim()}”</span>
           </Option>
         )}
@@ -106,7 +110,7 @@ export function Search({
   daily: DailyNames
   /** Saves the open note, so what was just typed is found too. */
   save: () => Promise<void>
-  onOpen: (p: string, offset?: number) => void
+  onOpen: (p: string, offset: number | undefined, tab: boolean) => void
   onClose: () => void
 }) {
   const [q, setQ] = useState(initial)
@@ -132,11 +136,11 @@ export function Search({
   const flat: { path: string; m: SearchHit['matches'][number] | null }[] = hits.flatMap((h) =>
     (h.matches.length ? h.matches : [null]).map((m) => ({ path: h.path, m })),
   )
-  const choose = (n: number) => {
+  const choose = (n: number, tab: boolean) => {
     const x = flat[n]
     if (!x) return
     onClose()
-    onOpen(x.path, x.m?.offset)
+    onOpen(x.path, x.m?.offset, tab)
   }
   let n = -1
   return (
@@ -154,7 +158,7 @@ export function Search({
                 n++
                 const at = n
                 return (
-                  <Option key={at} on={at === i} hover={() => setI(at)} pick={() => choose(at)}>
+                  <Option key={at} on={at === i} hover={() => setI(at)} pick={(tab) => choose(at, tab)}>
                     {m ? (
                       <span className="snippet">
                         {m.text.slice(0, m.from)}
@@ -346,7 +350,7 @@ function Picker({
   i: number
   setI: (i: number) => void
   count: number
-  choose: (i: number) => void
+  choose: (i: number, tab: boolean) => void
   placeholder: string
 }) {
   return (
@@ -363,7 +367,7 @@ function Picker({
       onKeyDown={(e) => {
         if (e.key === 'ArrowDown') setI(count ? (i + 1) % count : 0)
         else if (e.key === 'ArrowUp') setI(count ? (i - 1 + count) % count : 0)
-        else if (e.key === 'Enter' && !e.nativeEvent.isComposing) choose(i)
+        else if (e.key === 'Enter' && !e.nativeEvent.isComposing) choose(i, wantsTab(e))
         else return
         e.preventDefault()
       }}
@@ -379,7 +383,7 @@ function Option({
 }: {
   on: boolean
   hover: () => void
-  pick: () => void
+  pick: (tab: boolean) => void
   children: React.ReactNode
 }) {
   const ref = useRef<HTMLLIElement>(null)
@@ -393,7 +397,8 @@ function Option({
       aria-selected={on}
       className={`option ${on ? 'on' : ''}`}
       onMouseMove={() => !on && hover()}
-      onClick={pick}
+      onClick={(e) => pick(wantsTab(e))}
+      onAuxClick={(e) => e.button === 1 && pick(true)}
     >
       {children}
     </li>

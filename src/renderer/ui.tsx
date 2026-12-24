@@ -17,6 +17,7 @@ const PATHS = {
   sort: 'M5 3v10M2.5 10.5 5 13l2.5-2.5M9 4h5M9 8h4M9 12h2.5',
   collapse: 'M4.5 2.5 8 6l3.5-3.5M4.5 13.5 8 10l3.5 3.5',
   outline: 'M2.500 4h11M5.500 8h8M5.500 12h8',
+  plus: 'M8 3v10M3 8h10',
   tag: 'M6.2 2.5 4.8 13.5M11.2 2.5 9.800 13.500M2.800 5.800h11M2.200 10.200h11',
   trash: 'M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.6 9h6.8l.6-9M6.8 7v4M9.2 7v4',
   file: 'M9 2.5H3.5v11h9V6M9 2.5 12.5 6M9 2.5V6h3.5',
@@ -261,6 +262,10 @@ export function ago(t: number, now = Date.now()): string {
 
 export const bytes = (n: number) =>
   n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`
+
+/** Whether a click or key press asks for a new tab. */
+export const wantsTab = (e: { ctrlKey: boolean; metaKey: boolean; button?: number }) =>
+  e.button === 1 || (isMac ? e.metaKey : e.ctrlKey)
 
 export const isMac = navigator.userAgent.includes('Mac')
 export const mod = isMac ? '⌘' : 'Ctrl+'

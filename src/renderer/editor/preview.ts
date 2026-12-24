@@ -16,7 +16,7 @@ export interface PreviewHost {
   resolve(target: string): string | null
   /** An object URL for a picture in the vault, or null. */
   image(path: string): Promise<string | null>
-  openLink(target: string, heading: string): void
+  openLink(target: string, heading: string, tab: boolean): void
   openUrl(url: string): void
   openTag(tag: string): void
 }
@@ -698,15 +698,14 @@ const preview = ViewPlugin.fromClass(
     decorations: (p) => p.decorations,
     eventHandlers: {
       mousedown(e, view) {
+        // The middle button acts once it's let go, or it would also paste into what opens.
+        if (e.button === 1 && linkAt(e)) e.preventDefault()
         if (e.button !== 0) return
-        const el = (e.target as HTMLElement).closest<HTMLElement>(
-          '[data-target],[data-url],[data-tag],[data-note],[data-ref]',
-        )
+        const el = linkAt(e)
         if (el && !e.shiftKey) {
           const editing = el.matches('.cm-line *') && isBeingEdited(view, el)
           if (!editing || e.ctrlKey || e.metaKey) {
             e.preventDefault()
-            const host = view.state.facet(previewHost)
             if (el.dataset.note || el.dataset.ref) {
               const f = footnotes(view.state.doc)
               const { note, ref } = el.dataset
@@ -718,18 +717,33 @@ const preview = ViewPlugin.fromClass(
                 view.dispatch({ selection: { anchor: end }, effects: EditorView.scrollIntoView(end, { y: 'center' }) })
                 view.focus()
               }
-            } else if (el.dataset.url) host.openUrl(el.dataset.url)
-            else if (el.dataset.tag) host.openTag(el.dataset.tag)
-            else host.openLink(el.dataset.target ?? '', el.dataset.heading ?? '')
+            } else follow(view, el, e.ctrlKey || e.metaKey)
             return true
           }
         }
         this.dragging = true
         return
       },
+      mouseup(e, view) {
+        const el = e.button === 1 && linkAt(e)
+        if (!el || el.dataset.note || el.dataset.ref) return
+        e.preventDefault()
+        setTimeout(() => follow(view, el, true))
+        return true
+      },
     },
   },
 )
+
+const linkAt = (e: MouseEvent) =>
+  (e.target as HTMLElement).closest<HTMLElement>('[data-target],[data-url],[data-tag],[data-note],[data-ref]')
+
+function follow(view: EditorView, el: HTMLElement, tab: boolean) {
+  const host = view.state.facet(previewHost)
+  if (el.dataset.url) host.openUrl(el.dataset.url)
+  else if (el.dataset.tag) host.openTag(el.dataset.tag)
+  else host.openLink(el.dataset.target ?? '', el.dataset.heading ?? '', tab)
+}
 
 function isBeingEdited(view: EditorView, el: HTMLElement): boolean {
   const from = view.posAtDOM(el, 0)

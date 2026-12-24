@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { dailyFiles, isoDate } from '../shared/daily.ts'
 import type { FileInfo, Settings } from '../shared/types.ts'
 import { MonthPicker } from './MonthPicker.tsx'
-import { Icon, IconButton } from './ui.tsx'
+import { Icon, IconButton, wantsTab } from './ui.tsx'
 
 /** How dark to shade a day: like pencil grades, from a light 4H to a dark 6B. */
 const shade = (words: number) => (words <= 0 ? 0 : words < 60 ? 1 : words < 200 ? 2 : words < 500 ? 3 : 4)
@@ -18,7 +18,7 @@ export function Calendar({
   settings: Settings
   selected: Date | null
   today: Date
-  onOpen: (d: Date) => void
+  onOpen: (d: Date, tab: boolean) => void
 }) {
   const [month, setMonth] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1))
   /** The year showing in the month picker, while it's open. */
@@ -117,7 +117,8 @@ export function Calendar({
                 title={about}
                 aria-label={about}
                 aria-current={iso === isoDate(today) ? 'date' : undefined}
-                onClick={() => onOpen(d)}
+                onClick={(e) => onOpen(d, wantsTab(e))}
+                onAuxClick={(e) => e.button === 1 && onOpen(d, true)}
               >
                 {d.getDate()}
               </button>

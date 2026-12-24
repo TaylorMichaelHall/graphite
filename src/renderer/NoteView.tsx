@@ -14,6 +14,7 @@ import { editorSetup } from './editor/setup.ts'
 import type { Files } from './files.ts'
 import { files } from './files.ts'
 import { Outline } from './Outline.tsx'
+import { wantsTab } from './ui.tsx'
 
 export interface Target {
   /** Stays the same while a note is open, even if it's renamed. */
@@ -38,14 +39,16 @@ export interface NoteHandle {
 
 interface Props {
   target: Target
+  /** Whether its tab is the one showing. */
+  active: boolean
   settings: Settings
   index: Files
   /** What was folded when this note was last open. */
   folds: number[]
   outline: boolean
   handle: React.RefObject<NoteHandle | null>
-  onOpen(t: Target): void
-  onLink(target: string, heading: string): void
+  onOpen(t: Target, tab: boolean): void
+  onLink(target: string, heading: string, tab?: boolean): void
   onTag(tag: string): void
   onRename(path: string, to: string): Promise<void>
   onGone(path: string): void
@@ -104,12 +107,17 @@ function headingOffset(doc: string, heading: string): number | null {
 
 export function NoteView(p: Props) {
   const { path } = p.target
-  if (!isMarkdown(path) && !path.endsWith('.json')) return <Attachment path={path} key={path} onGone={p.onGone} />
+  if (!isMarkdown(path) && !path.endsWith('.json'))
+    return (
+      <div className="page" hidden={!p.active}>
+        <Attachment path={path} key={path} onGone={p.onGone} />
+      </div>
+    )
   return <Note {...p} key={`${p.target.id}${p.settings.spellcheck}`} />
 }
 
 function Note(p: Props) {
-  const { target, settings, index } = p
+  const { target, active, settings, index } = p
   const { path } = target
   const day = dateOfDaily(settings, path)
   const host = useRef<HTMLDivElement>(null)
@@ -142,7 +150,7 @@ function Note(p: Props) {
       const preview: PreviewHost = {
         resolve: (t) => files.current.resolver.resolve(t),
         image: (x) => (isImage(x) ? pictures.get(x) : Promise.resolve(null)),
-        openLink: (t, h) => props.current.onLink(t, h),
+        openLink: (t, h, tab) => props.current.onLink(t, h, tab),
         openTag: (t) => props.current.onTag(t),
         openUrl: (u) => {
           if (/^(https?|mailto):/i.test(u)) void api.openExternal(u).catch((e) => props.current.onError(e.message))
@@ -217,6 +225,11 @@ function Note(p: Props) {
     }
   }, [target.id])
 
+  // Coming back to its tab.
+  useEffect(() => {
+    if (active && !target.naming && !document.querySelector('dialog[open]')) view.current?.focus()
+  }, [active])
+
   // The same note, asked for at another place: jump there without reopening it.
   useEffect(() => {
     const v = view.current
@@ -229,6 +242,7 @@ function Note(p: Props) {
   }, [target])
 
   useEffect(() => {
+    if (!active) return
     view.current?.dispatch({ effects: refreshPreview.of(null) })
     let live = true
     void api.backlinks(path).then(
@@ -236,10 +250,10 @@ function Note(p: Props) {
       () => {},
     )
     return () => void (live = false)
-  }, [path, index])
+  }, [path, index, active])
 
   return (
-    <div className="page">
+    <div className="page" hidden={!active}>
       <div className="note" ref={scroller}>
         <article
           onMouseDown={(e) => {
@@ -268,7 +282,10 @@ function Note(p: Props) {
               <ul>
                 {links.map((l, i) => (
                   <li key={i}>
-                    <button onClick={() => p.onOpen({ path: l.path, offset: l.offset })}>
+                    <button
+                      onClick={(e) => p.onOpen({ path: l.path, offset: l.offset }, wantsTab(e))}
+                      onAuxClick={(e) => e.button === 1 && p.onOpen({ path: l.path, offset: l.offset }, true)}
+                    >
                       <strong>{titleOf(l.path)}</strong>
                       <span>{l.text.replace(/!?\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2')}</span>
                     </button>
