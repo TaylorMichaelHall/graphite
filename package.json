@@ -1,0 +1,127 @@
+{
+  "name": "graphite",
+  "productName": "Graphite",
+  "version": "0.1.0",
+  "description": "An encrypted markdown journal",
+  "license": "MIT",
+  "author": "Taylor Hall",
+  "homepage": "https://github.com/TaylorMichaelHall/graphite",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TaylorMichaelHall/graphite.git"
+  },
+  "bugs": "https://github.com/TaylorMichaelHall/graphite/issues",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "desktopName": "graphite.desktop",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "start": "node scripts/build.mjs && electron .",
+    "test": "vitest run",
+    "test:e2e": "node scripts/build.mjs && node tests/e2e.mjs",
+    "typecheck": "tsc --noEmit",
+    "dist": "npm run build && electron-builder --linux AppImage",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:win": "npm run build && electron-builder --win",
+    "test:app": "node tests/packaged.mjs",
+    "lint": "biome check .",
+    "format": "biome check --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/language-data": "^6.5.2",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@fontsource-variable/atkinson-hyperlegible-mono": "^5.3.1",
+    "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.1",
+    "@fontsource-variable/literata": "^5.3.1",
+    "@lezer/common": "^1.5.7",
+    "@lezer/highlight": "^1.2.5",
+    "@lezer/markdown": "^1.8.3",
+    "@types/libsodium-wrappers-sumo": "^0.7.8",
+    "@types/markdown-it": "^14.2.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "aws4fetch": "^1.0.20",
+    "docx": "^9.20.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
+    "libsodium-wrappers-sumo": "^0.9.0",
+    "markdown-it": "^15.2.1",
+    "node-diff3": "^4.0.0",
+    "playwright-core": "^1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "build": {
+    "appId": "net.graphite.journal",
+    "productName": "Graphite",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "!dist/THIRD-PARTY-LICENSES.txt",
+      "package.json"
+    ],
+    "npmRebuild": false,
+    "afterPack": "scripts/after-pack.cjs",
+    "electronLanguages": [
+      "en-US"
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Office",
+      "icon": "build/icon.png",
+      "executableName": "graphite",
+      "synopsis": "An encrypted markdown journal",
+      "syncDesktopName": true,
+      "executableArgs": []
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "target": [
+        "dmg"
+      ],
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        "nsis"
+      ]
+    },
+    "artifactName": "${productName}-${version}-${arch}.${ext}",
+    "publish": null,
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
+    "afterAllArtifactBuild": "scripts/appimage-update.cjs",
+    "extraResources": [
+      {
+        "from": "dist/THIRD-PARTY-LICENSES.txt",
+        "to": "THIRD-PARTY-LICENSES.txt"
+      }
+    ]
+  }
+}

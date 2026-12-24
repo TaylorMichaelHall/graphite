@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#16a34a"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">G</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#14604a"/>
+  <polyline points="104,330 176,142 170,372 254,130 246,388 334,136 330,372 408,178" fill="none" stroke="#eef3f1" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

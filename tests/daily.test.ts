@@ -1,0 +1,116 @@
+import { afterAll, expect, test } from 'vitest'
+import { Vault } from '../src/core/vault.ts'
+import {
+  DAILY_FORMATS,
+  dailyPath,
+  dateOfDaily,
+  dayNamed,
+  isFormat,
+  parseFormat,
+  planFormat,
+} from '../src/shared/daily.ts'
+import { cleanup, contents, device, FAST, PASSWORD, tmp } from './helpers.ts'
+
+afterAll(cleanup)
+const named = (dailyFormat: string, dailyFolder = '/daily_notes/') => ({ dailyFolder, dailyFormat })
+const day = new Date(2026, 0, 5)
+
+test('names days in each format', () => {
+  expect(DAILY_FORMATS.map((f) => dailyPath(named(f, ''), day).slice(0, -3))).toEqual([
+    '2026-01-05',
+    '2026-01-05 Monday',
+    '2026/01/2026-01-05',
+    '20260105',
+    '05-01-2026',
+    '01-05-2026',
+    '05.01.2026',
+    '5 January 2026',
+    'January 5, 2026',
+  ])
+  expect(dailyPath(named('dddd, MMM Do YYYY [log]'), day)).toBe('daily_notes/Monday, Jan 5th 2026 log.md')
+  expect(dailyPath(named('nonsense'), day)).toBe('daily_notes/2026-01-05.md')
+})
+
+test('every preset reads back every day for 30 years', () => {
+  for (const f of DAILY_FORMATS) {
+    const { write, read } = parseFormat(f)
+    for (let i = 0; i < 366 * 30; i++) {
+      const d = new Date(2005, 0, 1 + i)
+      if (read(write(d))?.getTime() !== d.getTime()) throw new Error(`${f}: ${write(d)}`)
+    }
+  }
+})
+
+test('only real days in the right place count', () => {
+  const iso = named('YYYY-MM-DD')
+  expect(dateOfDaily(iso, 'daily_notes/2026-01-05.md')).toEqual(day)
+  for (const p of [
+    'daily_notes/2026-02-31.md',
+    'other/2026-01-05.md',
+    'daily_notes/x/2026-01-05.md',
+    'daily_notes/2026-1-5.md',
+    'daily_notes/2026-01-05.png',
+  ])
+    expect(dateOfDaily(iso, p), p).toBeNull()
+  expect(dateOfDaily(named('YYYY-MM-DD dddd'), 'daily_notes/2026-01-05 Friday.md')).toBeNull()
+  expect(dateOfDaily(named('YYYY/MM/YYYY-MM-DD'), 'daily_notes/2025/01/2026-01-05.md')).toBeNull()
+})
+
+test('explains unusable formats', () => {
+  const why = (f: string) => {
+    try {
+      parseFormat(f)
+      return ''
+    } catch (e) {
+      return (e as Error).message
+    }
+  }
+  expect(why('MM-DD')).toContain('year')
+  expect(why('')).toContain('year')
+  expect(why('YYYY-MM')).toContain('day')
+  expect(why('YYYY-MM-DD HH')).toContain('“H”')
+  expect(why('[a] YYYY:MM:DD')).toContain(':')
+  expect(why('[../]YYYY-MM-DD')).not.toBe('')
+  expect(why('[.]YYYY-MM-DD')).toContain('usable')
+  expect(why('YYYY-MM-DD/')).not.toBe('')
+  expect(why('YYYYMD')).toContain('between')
+  expect(isFormat('YYYY-MM-DD')).toBe(true)
+  expect(isFormat('MM-DD')).toBe(false)
+})
+
+test('links and typed names find days', () => {
+  expect(dayNamed(named('MMMM D, YYYY'), 'January 5, 2026')).toEqual(day)
+  expect(dayNamed(named('MMMM D, YYYY'), '2026-01-05')).toEqual(day)
+  expect(dayNamed(named('YYYY/MM/DD-MM-YYYY'), '05-01-2026')).toEqual(day)
+  expect(dayNamed(named('YYYY-MM-DD'), 'January 5, 2026')).toBeNull()
+})
+
+test('changing format renames days that swap names, fixes links, and changes back exactly', async () => {
+  const v = await Vault.create(await tmp(), PASSWORD, device('a'), FAST)
+  const start = named('DD-MM-YYYY')
+  await v.create('daily_notes/05-03-2024.md', 'fifth of March, next [[03-05-2024]]')
+  await v.create('daily_notes/03-05-2024.md', 'third of May')
+  await v.create('daily_notes/25-12-2024.md', 'christmas')
+  await v.create('daily_notes/ideas.md', 'not a day')
+  await v.create('Log.md', '[[05-03-2024|that day]] and [[25-12-2024#Dinner]]')
+  const before = await contents(v)
+  const { moves, blocked } = planFormat(v.paths(), start, 'MM-DD-YYYY')
+  expect(blocked).toEqual([])
+  await v.rename(moves)
+  expect(await contents(v)).toEqual({
+    'Log.md': '[[03-05-2024|that day]] and [[12-25-2024#Dinner]]',
+    'daily_notes/03-05-2024.md': 'fifth of March, next [[05-03-2024]]',
+    'daily_notes/05-03-2024.md': 'third of May',
+    'daily_notes/12-25-2024.md': 'christmas',
+    'daily_notes/ideas.md': 'not a day',
+  })
+  await v.rename(planFormat(v.paths(), named('MM-DD-YYYY'), 'DD-MM-YYYY').moves)
+  expect(await contents(v)).toEqual(before)
+
+  // Nothing is overwritten: a day whose new name is taken stays where it is.
+  await v.create('daily_notes/2024-12-25.md', 'already here')
+  const plan = planFormat(v.paths(), start, 'YYYY-MM-DD')
+  expect(plan.blocked).toEqual(['daily_notes/25-12-2024.md'])
+  expect(plan.moves).toHaveLength(2)
+  await v.close()
+})

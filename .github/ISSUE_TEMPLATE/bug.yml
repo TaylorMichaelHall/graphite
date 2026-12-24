@@ -1,0 +1,19 @@
+name: Bug report
+description: Something doesn’t work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please don’t include anything private from your notes. Report security problems [privately](https://github.com/TaylorMichaelHall/graphite/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes: { label: What happened, and what did you expect? }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: Steps to see it }
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes: { label: Graphite version and system, placeholder: "0.1.0 (in Settings → Vault), Fedora 45, KDE" }
+    validations: { required: true }

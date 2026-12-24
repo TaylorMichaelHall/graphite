@@ -1,0 +1,94 @@
+import type {
+  AppState,
+  Backlink,
+  DeletedInfo,
+  DeviceInfo,
+  ExportRequest,
+  FileInfo,
+  ImportResult,
+  ObsidianVault,
+  S3Config,
+  SaveResult,
+  SearchHit,
+  Settings,
+  StoredFile,
+  SyncStatus,
+  VersionInfo,
+  Workspace,
+} from './types.ts'
+
+export interface FolderCheck {
+  path: string
+  kind: 'vault' | 'new'
+}
+
+/** Everything the window can ask the main process to do. */
+export interface Api {
+  state(): AppState
+  suggestFolder(): string
+  pickFolder(title: string): FolderCheck | null
+  createVault(path: string, password: string): void
+  unlock(path: string, password: string): void
+  cloneVault(path: string, password: string, cfg: S3Config): void
+  forgetVault(path: string): void
+  lock(): void
+  activity(): void
+
+  list(): FileInfo[]
+  readText(path: string): SaveResult
+  readBytes(path: string): Uint8Array
+  saveText(path: string, text: string, base: string | null): SaveResult
+  createNote(path: string, text: string): string
+  createUnique(path: string, text: string): string
+  attach(name: string, data: Uint8Array): string
+  rename(moves: [string, string][]): void
+  remove(paths: string[]): void
+  movedTo(path: string): string | null
+  history(path: string): (VersionInfo & { deviceName: string })[]
+  versionText(blob: string): string
+  deleted(): DeletedInfo[]
+  restore(path: string, blob: string): void
+  search(query: string): SearchHit[]
+  backlinks(path: string): Backlink[]
+
+  getSettings(): Settings
+  setSettings(patch: Partial<Settings>): Settings
+  getWorkspace(): Workspace
+  setWorkspace(w: Workspace): void
+
+  syncStatus(): SyncStatus
+  syncNow(): void
+  getSync(): (S3Config & { enabled: boolean }) | null
+  connectSync(cfg: S3Config): void
+  disconnectSync(): void
+  devices(): DeviceInfo[]
+  forgetDevice(id: string): void
+
+  changePassword(current: string, next: string): void
+  obsidianVaults(): ObsidianVault[]
+  /** Imports one of obsidianVaults(), or asks for a folder. */
+  importFolder(path?: string): ImportResult | null
+  export(req: ExportRequest): { count: number; path: string } | null
+  saveCopy(path: string): string | null
+  storedFiles(): { root: string; files: StoredFile[]; outside: { path: string; what: string }[] }
+  openExternal(url: string): void
+  flushed(): void
+}
+
+export interface Events {
+  files: string[]
+  sync: SyncStatus
+  settings: Settings
+  /** Save anything unsaved, then call flushed(). */
+  flush: null
+  progress: { label: string; done: number; total: number | null } | null
+}
+
+export type AsyncApi = {
+  [K in keyof Api]: (...args: Parameters<Api[K]>) => Promise<Awaited<ReturnType<Api[K]>>>
+}
+
+export interface Bridge {
+  call(name: string, args: unknown[]): Promise<{ ok: true; value: unknown } | { ok: false; error: string }>
+  on(name: string, cb: (value: unknown) => void): () => void
+}

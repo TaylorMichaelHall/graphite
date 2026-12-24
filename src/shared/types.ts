@@ -1,0 +1,188 @@
+import type { Theme } from './themes.ts'
+
+export interface Settings {
+  theme: 'system' | 'light' | 'dark'
+  lightTheme: string
+  darkTheme: string
+  /** Replaces the theme's accent colour when set. */
+  accent: string
+  customThemes: Theme[]
+  customCss: string
+  /** 'sans', 'serif', 'mono', or the name of an installed font. */
+  font: string
+  fontSize: number
+  lineHeight: number
+  lineWidth: number
+  interfaceScale: number
+  spellcheck: boolean
+  autoLockMinutes: number
+  lockOnSuspend: boolean
+  dailyFolder: string
+  /** Date codes as in Obsidian, such as YYYY-MM-DD. */
+  dailyFormat: string
+  dailyTemplate: string
+  openDailyOnUnlock: boolean
+  weekStart: 0 | 1
+  attachmentsFolder: string
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  theme: 'system',
+  lightTheme: 'graphite-light',
+  darkTheme: 'graphite-dark',
+  accent: '',
+  customThemes: [],
+  customCss: '',
+  font: 'sans',
+  fontSize: 17,
+  lineHeight: 1.62,
+  lineWidth: 700,
+  interfaceScale: 100,
+  spellcheck: false,
+  autoLockMinutes: 15,
+  lockOnSuspend: true,
+  dailyFolder: 'daily_notes',
+  dailyFormat: 'YYYY-MM-DD',
+  dailyTemplate: '',
+  openDailyOnUnlock: false,
+  weekStart: 0,
+  attachmentsFolder: 'attachments',
+}
+
+export interface Workspace {
+  lastFile: string | null
+  cursor: number
+  scroll: number
+  expanded: string[]
+  sidebar: boolean
+  sidebarWidth: number
+  showHidden: boolean
+  recent: string[]
+}
+
+export const DEFAULT_WORKSPACE: Workspace = {
+  lastFile: null,
+  cursor: 0,
+  scroll: 0,
+  expanded: [],
+  sidebar: true,
+  sidebarWidth: 272,
+  showHidden: false,
+  recent: [],
+}
+
+export interface S3Config {
+  endpoint: string
+  region: string
+  bucket: string
+  prefix: string
+  accessKeyId: string
+  secretAccessKey: string
+}
+
+export type ExportScope = { kind: 'vault' } | { kind: 'folder' | 'note'; path: string }
+export type ExportFormat = 'markdown' | 'markdown-zip' | 'html' | 'pdf' | 'docx' | 'json' | '7z' | 'backup'
+
+export interface ExportRequest {
+  scope: ExportScope
+  format: ExportFormat
+  /** Markdown only: turn [[links]] into [links](links.md). */
+  standardLinks: boolean
+  /** 7z only: the password for the archive. */
+  password?: string
+}
+
+export interface ObsidianVault {
+  path: string
+  name: string
+}
+
+export interface ImportResult {
+  added: number
+  skipped: number
+  /** Files that couldn't be read. */
+  failed: string[]
+  /** Obsidian's daily note folder, if it had one. */
+  dailyFolder: string | null
+  /** The daily note folder still in use, if there was already a journal in it. */
+  keptFolder: string | null
+  /** Its daily note name format, if this vault uses another or can't read it. */
+  otherFormat: string | null
+}
+
+export interface FileInfo {
+  path: string
+  blob: string
+  time: number
+  size: number
+  words: number
+}
+
+export interface VersionInfo {
+  blob: string | null
+  time: number
+  device: string
+  size: number
+}
+
+export interface DeletedInfo {
+  path: string
+  blob: string
+  time: number
+}
+
+export interface SyncStatus {
+  state: 'off' | 'idle' | 'syncing' | 'error'
+  pending: boolean
+  lastSync: number | null
+  progress: { done: number; total: number } | null
+  error: string | null
+}
+
+export interface DeviceInfo {
+  id: string
+  name: string
+  updated: number
+  self: boolean
+}
+
+export interface VaultRef {
+  path: string
+  name: string
+  exists: boolean
+}
+
+export interface StoredFile {
+  path: string
+  size: number
+  what: string
+}
+
+export interface AppState {
+  vaults: VaultRef[]
+  unlocked: { path: string; name: string } | null
+  platform: string
+  version: string
+  configPath: string
+}
+
+export interface SearchHit {
+  path: string
+  title: boolean
+  matches: { line: number; text: string; from: number; to: number; offset: number }[]
+}
+
+export interface Backlink {
+  path: string
+  text: string
+  offset: number
+}
+
+export interface SaveResult {
+  blob: string
+  text: string
+}
+
+export const SETTINGS_PATH = '.graphite/settings.json'
+export const WORKSPACE_PATH = '.graphite/workspace.json'
+export const SYNC_PATH = '.graphite/sync.json'

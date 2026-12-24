@@ -1,0 +1,615 @@
+import { useEffect, useState } from 'react'
+import type { Api } from '../shared/api.ts'
+import { DAILY_FORMATS, dailyPath, parseFormat } from '../shared/daily.ts'
+import type { DeviceInfo, Settings as S, S3Config, SyncStatus } from '../shared/types.ts'
+import { Appearance } from './Appearance.tsx'
+import { api, on } from './api.ts'
+import { Deleted } from './History.tsx'
+import { emptyS3, S3Fields } from './S3Fields.tsx'
+import { ago, ask, bytes, Modal } from './ui.tsx'
+
+export type Tab = 'appearance' | 'writing' | 'daily' | 'sync' | 'vault' | 'deleted'
+const TABS: [Tab, string][] = [
+  ['appearance', 'Appearance'],
+  ['writing', 'Writing'],
+  ['daily', 'Daily notes'],
+  ['sync', 'Sync'],
+  ['vault', 'Vault'],
+  ['deleted', 'Deleted notes'],
+]
+
+interface Props {
+  tab: Tab
+  setTab: (t: Tab) => void
+  settings: S
+  change: (patch: Partial<S>) => void
+  showHidden: boolean
+  setShowHidden: (v: boolean) => void
+  sync: SyncStatus
+  version: string
+  onDailyFormat: (format: string) => Promise<void>
+  onExport: () => void
+  onImport: () => void
+  onClose: () => void
+}
+
+export function Settings(p: Props) {
+  return (
+    <Modal onClose={p.onClose} className="settings" label="Settings">
+      <nav aria-label="Settings sections">
+        {TABS.map(([t, label]) => (
+          <button key={t} className={p.tab === t ? 'on' : ''} aria-current={p.tab === t} onClick={() => p.setTab(t)}>
+            {label}
+          </button>
+        ))}
+      </nav>
+      <div className="pane">
+        <h2>{TABS.find(([t]) => t === p.tab)![1]}</h2>
+        {p.tab === 'appearance' && <Appearance settings={p.settings} change={p.change} />}
+        {p.tab === 'writing' && <Writing {...p} />}
+        {p.tab === 'daily' && <Daily {...p} />}
+        {p.tab === 'sync' && <Sync {...p} />}
+        {p.tab === 'vault' && <VaultPane {...p} />}
+        {p.tab === 'deleted' && <Deleted onRestored={() => {}} />}
+        <div className="actions">
+          <button onClick={p.onClose}>Done</button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+function Select<T extends string | number>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string
+  value: T
+  options: [T, string][]
+  onChange: (v: T) => void
+}) {
+  return (
+    <label className="setting">
+      <span>{label}</span>
+      <select value={value} onChange={(e) => onChange(options.find(([v]) => String(v) === e.target.value)![0])}>
+        {options.map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+function Check({
+  label,
+  note,
+  value,
+  onChange,
+}: {
+  label: string
+  note?: string
+  value: boolean
+  onChange: (v: boolean) => void
+}) {
+  return (
+    <label className="setting check">
+      <span>
+        {label}
+        {note && <small>{note}</small>}
+      </span>
+      <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />
+    </label>
+  )
+}
+
+/** Saves when you leave the field, not on each key. */
+function TextSetting({
+  label,
+  note,
+  value,
+  placeholder,
+  onChange,
+}: {
+  label: string
+  note?: string
+  value: string
+  placeholder?: string
+  onChange: (v: string) => void
+}) {
+  const [v, setV] = useState(value)
+  useEffect(() => setV(value), [value])
+  return (
+    <label className="setting">
+      <span>
+        {label}
+        {note && <small>{note}</small>}
+      </span>
+      <input
+        value={v}
+        placeholder={placeholder}
+        spellCheck={false}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => v !== value && onChange(v.trim())}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+      />
+    </label>
+  )
+}
+
+const FONTS: [string, string][] = [
+  ['sans', 'Atkinson Hyperlegible'],
+  ['serif', 'Literata'],
+  ['mono', 'Atkinson Mono'],
+  ['other', 'Another installed font'],
+]
+
+function FontSetting({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const known = ['sans', 'serif', 'mono'].includes(value)
+  const [other, setOther] = useState(!known)
+  return (
+    <>
+      <Select
+        label="Font"
+        value={other ? 'other' : value}
+        options={FONTS}
+        onChange={(v) => {
+          setOther(v === 'other')
+          if (v !== 'other') onChange(v)
+        }}
+      />
+      {other && (
+        <TextSetting
+          label="Font name"
+          note="As it appears in other apps, such as “Noto Serif”"
+          value={known ? '' : value}
+          onChange={(v) => v && onChange(v)}
+        />
+      )}
+    </>
+  )
+}
+
+export function Range({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  unit = '',
+  onChange,
+}: {
+  label: string
+  value: number
+  min: number
+  max: number
+  step?: number
+  unit?: string
+  onChange: (v: number) => void
+}) {
+  return (
+    <label className="setting">
+      <span>
+        {label}
+        <small>
+          {value}
+          {unit}
+        </small>
+      </span>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        aria-valuetext={`${value}${unit}`}
+        onChange={(e) => onChange(+e.target.value)}
+      />
+    </label>
+  )
+}
+
+function Writing({ settings: s, change }: Props) {
+  return (
+    <>
+      <FontSetting value={s.font} onChange={(font) => change({ font })} />
+      <Range
+        label="Text size"
+        value={s.fontSize}
+        min={13}
+        max={28}
+        unit="px"
+        onChange={(fontSize) => change({ fontSize })}
+      />
+      <Range
+        label="Line spacing"
+        value={s.lineHeight}
+        min={1.3}
+        max={2.2}
+        step={0.02}
+        onChange={(lineHeight) => change({ lineHeight })}
+      />
+      <Range
+        label="Line width"
+        value={s.lineWidth}
+        min={480}
+        max={1200}
+        step={20}
+        unit="px"
+        onChange={(lineWidth) => change({ lineWidth })}
+      />
+      <Check
+        label="Check spelling"
+        note="Downloads a dictionary from Google the first time. Your writing isn’t sent anywhere."
+        value={s.spellcheck}
+        onChange={(spellcheck) => change({ spellcheck })}
+      />
+    </>
+  )
+}
+
+const example = (dailyFormat: string) => dailyPath({ dailyFolder: '', dailyFormat }, new Date()).slice(0, -3)
+
+function FormatSetting({ value, onChange }: { value: string; onChange: (v: string) => Promise<void> }) {
+  const known = DAILY_FORMATS.includes(value)
+  const [custom, setCustom] = useState(!known)
+  const [error, setError] = useState('')
+  useEffect(() => setCustom(!known), [value])
+  return (
+    <>
+      <Select
+        label="Date format"
+        value={custom ? 'custom' : value}
+        options={[...DAILY_FORMATS.map((f): [string, string] => [f, `${example(f)}   (${f})`]), ['custom', 'Custom…']]}
+        onChange={(v) => {
+          setError('')
+          setCustom(v === 'custom')
+          if (v !== 'custom') void onChange(v).then(() => setCustom(false))
+        }}
+      />
+      {custom && (
+        <TextSetting
+          label="Custom format"
+          value={value}
+          note={`Now: ${example(value)}. Use YYYY, MM or MMMM, DD or D, and dddd for the weekday. Put words in [brackets]; / makes folders.`}
+          onChange={(v) => {
+            try {
+              parseFormat(v)
+              setError('')
+              void onChange(v)
+            } catch (e) {
+              setError((e as Error).message)
+            }
+          }}
+        />
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
+  )
+}
+
+function Daily({ settings: s, change, onDailyFormat }: Props) {
+  return (
+    <>
+      <TextSetting
+        label="Folder"
+        value={s.dailyFolder}
+        placeholder="Top of the vault"
+        onChange={(dailyFolder) => change({ dailyFolder: dailyFolder.replace(/^\/+|\/+$/g, '') })}
+      />
+      <FormatSetting value={s.dailyFormat} onChange={onDailyFormat} />
+      <TextSetting
+        label="Template"
+        note="A note to start each day from. {{date}} and {{time}} are filled in."
+        value={s.dailyTemplate}
+        placeholder="None"
+        onChange={(dailyTemplate) => change({ dailyTemplate })}
+      />
+      <Check
+        label="Open today’s note after unlocking"
+        note="Otherwise Graphite returns to where you left off."
+        value={s.openDailyOnUnlock}
+        onChange={(openDailyOnUnlock) => change({ openDailyOnUnlock })}
+      />
+      <Select
+        label="Week starts on"
+        value={s.weekStart}
+        options={[
+          [0, 'Sunday'],
+          [1, 'Monday'],
+        ]}
+        onChange={(weekStart) => change({ weekStart })}
+      />
+    </>
+  )
+}
+
+function Sync({ sync }: Props) {
+  const [cfg, setCfg] = useState<S3Config>(emptyS3)
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [devices, setDevices] = useState<DeviceInfo[]>([])
+  useEffect(() => {
+    void api.getSync().then((c) => {
+      if (c) setCfg(c)
+      setEnabled(c?.enabled ?? false)
+    })
+  }, [])
+  useEffect(() => void api.devices().then(setDevices), [sync.lastSync, sync.state])
+  const run = async (fn: () => Promise<unknown>, then: () => void) => {
+    setBusy(true)
+    setError('')
+    try {
+      await fn()
+      then()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+    setBusy(false)
+  }
+  if (enabled === null) return null
+  return (
+    <>
+      <p>
+        Graphite can keep this vault in step with your other devices through any S3-compatible storage. Everything is
+        encrypted before it leaves this computer.
+      </p>
+      {enabled ? (
+        <>
+          <dl className="facts">
+            <dt>Bucket</dt>
+            <dd>{[cfg.bucket, cfg.prefix].filter(Boolean).join('/')}</dd>
+            <dt>Server</dt>
+            <dd>{cfg.endpoint || `Amazon S3, ${cfg.region || 'us-east-1'}`}</dd>
+            <dt>Status</dt>
+            <dd>{describeSync(sync)}</dd>
+          </dl>
+          {sync.error && <p className="error">{sync.error}</p>}
+          {devices.length > 0 && (
+            <>
+              <h3>Devices</h3>
+              <ul className="lines">
+                {devices.map((d) => (
+                  <li key={d.id}>
+                    <span>
+                      <strong>
+                        {d.name}
+                        {d.self && ' (this one)'}
+                      </strong>
+                      <small>Last change {ago(d.updated)}</small>
+                    </span>
+                    {!d.self && (
+                      <button
+                        onClick={() =>
+                          void ask({
+                            title: `Remove ${d.name}?`,
+                            body: 'Its notes are already part of this vault and stay. If that device syncs again, it comes back.',
+                            confirm: 'Remove device',
+                            run: () => api.forgetDevice(d.id),
+                          }).then(() => api.devices().then(setDevices))
+                        }
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <div className="actions start">
+            <button
+              className="primary"
+              disabled={busy || sync.state === 'syncing'}
+              onClick={() =>
+                run(
+                  () => api.syncNow(),
+                  () => {},
+                )
+              }
+            >
+              Sync now
+            </button>
+            <button
+              onClick={() =>
+                run(
+                  () => api.disconnectSync(),
+                  () => setEnabled(false),
+                )
+              }
+            >
+              Stop syncing on this device
+            </button>
+          </div>
+        </>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void run(
+              () => api.connectSync(cfg),
+              () => setEnabled(true),
+            )
+          }}
+        >
+          <S3Fields value={cfg} onChange={setCfg} />
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="actions start">
+            <button className="primary" disabled={busy}>
+              {busy ? 'Checking…' : 'Start syncing'}
+            </button>
+          </div>
+        </form>
+      )}
+    </>
+  )
+}
+
+export function describeSync(s: SyncStatus): string {
+  if (s.state === 'off') return 'Not syncing'
+  if (s.state === 'syncing') return s.progress ? `Syncing ${s.progress.done} of ${s.progress.total}` : 'Syncing…'
+  if (s.state === 'error') return 'Sync problem'
+  if (s.pending) return 'Changes waiting'
+  return s.lastSync ? `Synced ${ago(s.lastSync)}` : 'Connecting…'
+}
+
+function VaultPane({ settings: s, change, onExport, onImport, showHidden, setShowHidden, version }: Props) {
+  const [stored, setStored] = useState<ReturnType<Api['storedFiles']> | null>(null)
+  const [message, setMessage] = useState('')
+  const [progress, setProgress] = useState('')
+  const [pw, setPw] = useState({ old: '', next: '', again: '' })
+  const load = () => void api.storedFiles().then(setStored)
+  useEffect(load, [])
+  useEffect(
+    () => on('progress', (x) => setProgress(x ? `${x.label} ${x.done}${x.total ? ` of ${x.total}` : ''}` : '')),
+    [],
+  )
+  const guard = (fn: () => Promise<void>) => () => {
+    setMessage('')
+    fn().catch((e) => setMessage(e.message))
+  }
+  return (
+    <>
+      <Select
+        label="Lock after no activity for"
+        value={s.autoLockMinutes}
+        options={[
+          [5, '5 minutes'],
+          [15, '15 minutes'],
+          [30, '30 minutes'],
+          [60, '1 hour'],
+          [0, 'Never'],
+        ]}
+        onChange={(autoLockMinutes) => change({ autoLockMinutes })}
+      />
+      <Check
+        label="Lock when the computer sleeps"
+        value={s.lockOnSuspend}
+        onChange={(lockOnSuspend) => change({ lockOnSuspend })}
+      />
+      <TextSetting
+        label="Folder for pasted pictures"
+        value={s.attachmentsFolder}
+        placeholder="Top of the vault"
+        onChange={(v) => change({ attachmentsFolder: v.replace(/^\/+|\/+$/g, '') })}
+      />
+
+      <h3>Import and export</h3>
+      <div className="setting">
+        <span>
+          Import notes
+          <small>
+            From a folder of markdown or an Obsidian vault, keeping its subfolders. The originals aren’t changed.
+          </small>
+        </span>
+        <button disabled={!!progress} onClick={onImport}>
+          Import…
+        </button>
+      </div>
+      <div className="setting">
+        <span>
+          Export or back up
+          <small>Markdown, web pages, PDF, Word, JSON, or an encrypted archive that opens without Graphite.</small>
+        </span>
+        <button disabled={!!progress} onClick={onExport}>
+          Export…
+        </button>
+      </div>
+      {(progress || message) && <p role="status">{progress || message}</p>}
+
+      <h3>Change password</h3>
+      <form
+        className="password"
+        onSubmit={(e) => {
+          e.preventDefault()
+          guard(async () => {
+            if (pw.next.length < 8) throw new Error('Use at least 8 characters.')
+            if (pw.next !== pw.again) throw new Error('The two new passwords don’t match.')
+            await api.changePassword(pw.old, pw.next)
+            setPw({ old: '', next: '', again: '' })
+            setMessage('Password changed. Your other devices will ask for the new one after they next sync.')
+          })()
+        }}
+      >
+        {(
+          [
+            ['old', 'Current'],
+            ['next', 'New'],
+            ['again', 'New again'],
+          ] as const
+        ).map(([k, label]) => (
+          <label className="field" key={k}>
+            <span>{label}</span>
+            <input
+              type="password"
+              autoComplete="off"
+              required
+              value={pw[k]}
+              onChange={(e) => setPw({ ...pw, [k]: e.target.value })}
+            />
+          </label>
+        ))}
+        <button>Change password</button>
+      </form>
+
+      <h3>Everything Graphite {version} stores</h3>
+      <Check
+        label="Show preference files in the file list"
+        note="Settings, window state and sync details are files in the vault too, under .graphite"
+        value={showHidden}
+        onChange={setShowHidden}
+      />
+      {stored && (
+        <>
+          <p className="path">{stored.root}</p>
+          <div className="stored" tabIndex={0}>
+            <table>
+              <thead>
+                <tr>
+                  <th>File on disk and in S3</th>
+                  <th>What it holds</th>
+                  <th>Size</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stored.files.map((f) => (
+                  <tr key={f.path}>
+                    <td title={f.path}>{f.path.length > 26 ? `${f.path.slice(0, 22)}…` : f.path}</td>
+                    <td>{f.what}</td>
+                    <td>{bytes(f.size)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p>
+            {stored.files.length} files, {bytes(stored.files.reduce((n, f) => n + f.size, 0))}. Outside the vault,
+            Graphite keeps only:
+          </p>
+          <ul className="lines">
+            {stored.outside.map((o) => (
+              <li key={o.path}>
+                <span>
+                  <strong>{o.path}</strong>
+                  <small>{o.what}</small>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  )
+}

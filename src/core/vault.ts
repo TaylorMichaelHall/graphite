@@ -1,0 +1,758 @@
+import { EventEmitter } from 'node:events'
+import { promisify } from 'node:util'
+import { gunzip, gzip } from 'node:zlib'
+import { LinkResolver, parseWikiLinks } from '../shared/links.ts'
+import { basename, dirname, isHidden, isMarkdown, join, normalizePath, titleOf } from '../shared/paths.ts'
+import type {
+  Backlink,
+  DeletedInfo,
+  FileInfo,
+  SaveResult,
+  SearchHit,
+  StoredFile,
+  VersionInfo,
+} from '../shared/types.ts'
+import { WORKSPACE_PATH } from '../shared/types.ts'
+import * as c from './crypto.ts'
+import { mergeJson, mergeText } from './merge.ts'
+import { deviceKey, deviceOfKey, Folder, HEADER_KEY, objectKey, objectOfKey } from './store.ts'
+import type { Entry, Version } from './versions.ts'
+import { bump, commonBase, compare, joinVV, pin, strip, thin } from './versions.ts'
+
+const zip = promisify(gzip)
+const unzip = promisify(gunzip)
+const utf8 = new TextEncoder()
+const text = new TextDecoder('utf-8')
+const DAY = 86_400_000
+
+/** Everything one device knows about the vault. Each device only ever writes its own. */
+export interface Manifest {
+  version: 1
+  device: string
+  name: string
+  rev: number
+  updated: number
+  files: Map<string, Entry>
+  /** Remote objects nothing refers to, and when that was first noticed. */
+  gc: Record<string, number>
+}
+
+export interface OpenOptions {
+  deviceId: string
+  deviceName: string
+  now?: () => number
+}
+
+export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] }> {
+  readonly folder: Folder
+  header: c.VaultHeader
+  private keys: c.VaultKeys
+  private files = new Map<string, Entry>()
+  private rev = 0
+  private updated = 0
+  private gc: Record<string, number> = {}
+  /** Decrypted notes, in memory only, keyed by object. */
+  private texts = new Map<string, string>()
+  private queue: Promise<unknown> = Promise.resolve()
+  private closed = false
+  private now: () => number
+  readonly deviceId: string
+  readonly deviceName: string
+
+  private constructor(root: string, header: c.VaultHeader, keys: c.VaultKeys, o: OpenOptions) {
+    super()
+    this.folder = new Folder(root)
+    this.header = header
+    this.keys = keys
+    this.deviceId = o.deviceId
+    this.deviceName = o.deviceName
+    this.now = o.now ?? Date.now
+  }
+
+  static async create(root: string, password: string, o: OpenOptions, cost?: typeof c.DEFAULT_KDF): Promise<Vault> {
+    await c.ready()
+    const folder = new Folder(root)
+    if (await folder.has(HEADER_KEY)) throw new Error('That folder already has a vault in it. Open it instead.')
+    const { header, keys } = c.createHeader(password, cost)
+    await folder.write(HEADER_KEY, JSON.stringify(header, null, 2) + '\n')
+    const v = new Vault(root, header, keys, o)
+    await v.persist()
+    return v
+  }
+
+  static async open(root: string, password: string, o: OpenOptions): Promise<Vault> {
+    await c.ready()
+    const raw = await new Folder(root).read(HEADER_KEY).catch((e: NodeJS.ErrnoException) => {
+      throw e.code === 'ENOENT' ? new Error('There’s no vault in that folder.') : e
+    })
+    const header = c.parseHeader(raw.toString('utf8'))
+    const v = new Vault(root, header, c.openHeader(header, password), o)
+    try {
+      await v.load()
+    } catch (e) {
+      await v.close()
+      throw e
+    }
+    return v
+  }
+
+  private async load() {
+    const manifests: Manifest[] = []
+    for (const f of await this.folder.list('devices')) {
+      const id = deviceOfKey(f.key)
+      if (id) manifests.push(await this.decodeManifest(id, await this.folder.read(f.key)))
+    }
+    const own = manifests.find((m) => m.device === this.deviceId)
+    if (own) {
+      this.files = own.files
+      this.rev = own.rev
+      this.updated = own.updated
+      this.gc = own.gc
+    }
+    await this.collectLocal(manifests)
+    // Manifests from other devices show up when a vault folder is copied between computers.
+    for (const m of manifests) if (m !== own) await this.merge(m)
+    if (!own) await this.persist()
+    await Promise.all(
+      [...this.files].map(async ([p, e]) => {
+        if (e.b && isMarkdown(p)) await this.text(e.b).catch(() => {})
+      }),
+    )
+  }
+
+  /** Runs changes one at a time, so a save and a sync can't interleave. */
+  private run<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(() => {
+      if (this.closed) throw new Error('The vault is locked.')
+      return fn()
+    })
+    this.queue = next.catch(() => {})
+    return next
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return
+    await this.queue
+    this.closed = true
+    c.wipe(this.keys)
+    this.files.clear()
+    this.texts.clear()
+    this.removeAllListeners()
+  }
+
+  // ---- encrypted storage
+
+  private async encodeManifest(): Promise<Uint8Array> {
+    const json = JSON.stringify({
+      version: 1,
+      device: this.deviceId,
+      name: this.deviceName,
+      rev: this.rev,
+      updated: this.updated,
+      files: [...this.files],
+      gc: this.gc,
+    })
+    return c.seal(c.KIND_DEVICE, this.deviceId, await zip(json), this.keys)
+  }
+
+  async decodeManifest(device: string, box: Uint8Array): Promise<Manifest> {
+    const json = JSON.parse(text.decode(await unzip(c.open(c.KIND_DEVICE, device, box, this.keys))))
+    if (json.version !== 1)
+      throw new Error('Another device uses a newer version of Graphite. Update Graphite on this one.')
+    return { ...json, files: new Map(json.files) }
+  }
+
+  private async persist() {
+    await this.folder.write(deviceKey(this.deviceId), await this.encodeManifest())
+  }
+
+  /** Saves the manifest. Until this finishes, the previous state is what's on disk. */
+  private async commit(updates: Map<string, Entry>): Promise<void> {
+    if (!updates.size) return
+    const before = new Map([...updates.keys()].map((p) => [p, this.files.get(p)]))
+    const { rev, updated } = this
+    for (const [p, e] of updates) this.files.set(p, e)
+    this.rev++
+    this.updated = this.now()
+    try {
+      await this.persist()
+    } catch (e) {
+      for (const [p, old] of before) old ? this.files.set(p, old) : this.files.delete(p)
+      this.rev = rev
+      this.updated = updated
+      throw e
+    }
+    this.emit('change', [...updates.keys()])
+    this.emit('commit')
+  }
+
+  private async putObject(data: Uint8Array): Promise<string> {
+    const id = c.objectId(data, this.keys)
+    if (!(await this.folder.has(objectKey(id))))
+      await this.folder.write(objectKey(id), c.seal(c.KIND_OBJECT, id, data, this.keys))
+    return id
+  }
+
+  private async getObject(id: string): Promise<Uint8Array> {
+    return c.open(c.KIND_OBJECT, id, await this.folder.read(objectKey(id)), this.keys)
+  }
+
+  private async text(id: string): Promise<string> {
+    let t = this.texts.get(id)
+    if (t === undefined) {
+      t = text.decode(await this.getObject(id))
+      this.texts.set(id, t)
+    }
+    return t
+  }
+
+  // ---- reading
+
+  private live(path: string): Entry & { b: string } {
+    const e = this.files.get(path)
+    if (!e?.b) throw new Error(`“${path}” doesn’t exist.`)
+    return e as Entry & { b: string }
+  }
+
+  /** Where a file went, if it was renamed. */
+  movedTo(path: string): string | null {
+    for (let hops = 0; hops < 20; hops++) {
+      const e = this.files.get(path)
+      if (e?.b) return path
+      if (!e?.m) return null
+      path = e.m
+    }
+    return null
+  }
+
+  exists(path: string): boolean {
+    return !!this.files.get(path)?.b
+  }
+
+  paths(): string[] {
+    return [...this.files].filter(([, e]) => e.b).map(([p]) => p)
+  }
+
+  private words = new Map<string, number>()
+
+  list(): FileInfo[] {
+    const out: FileInfo[] = []
+    for (const [path, e] of this.files) {
+      if (!e.b) continue
+      let words = 0
+      if (isMarkdown(path)) {
+        words = this.words.get(e.b) ?? -1
+        if (words < 0) {
+          words = this.texts.get(e.b)?.match(/[\p{L}\p{N}]+(['’][\p{L}]+)*/gu)?.length ?? 0
+          this.words.set(e.b, words)
+        }
+      }
+      out.push({ path, blob: e.b, time: e.t, size: e.s, words })
+    }
+    return out.sort((a, b) => (a.path < b.path ? -1 : 1))
+  }
+
+  async readText(path: string): Promise<SaveResult> {
+    const { b } = this.live(path)
+    return { blob: b, text: await this.text(b) }
+  }
+
+  readBytes(path: string): Promise<Uint8Array> {
+    return this.getObject(this.live(path).b)
+  }
+
+  // ---- writing
+
+  /** A new version of `path` on top of whatever is there now. */
+  private next(path: string, blob: string | null, size: number, extra: { h?: Version[]; keep?: boolean } = {}): Entry {
+    const old = this.files.get(path)
+    const last = old && (blob === null || extra.keep ? pin(old) : strip(old))
+    const h =
+      path === WORKSPACE_PATH ? [] : thin([...(extra.h ?? []), ...(old ? [...old.h, last!] : [])], this.deviceId)
+    const t = this.now()
+    return {
+      v: bump(old?.v ?? {}, this.deviceId, t),
+      b: blob,
+      t,
+      d: this.deviceId,
+      s: size,
+      h,
+    }
+  }
+
+  private async put(path: string, content: string | Uint8Array, keep = false): Promise<string> {
+    const data = typeof content === 'string' ? utf8.encode(content) : content
+    const blob = await this.putObject(data)
+    if (typeof content === 'string') this.texts.set(blob, content)
+    const old = this.files.get(path)?.b
+    if (old !== blob) {
+      await this.commit(new Map([[path, this.next(path, blob, data.length, { keep })]]))
+      if (old) this.forget(old)
+    }
+    return blob
+  }
+
+  /** Drops the decrypted copy of a superseded version; it can be read again from disk. */
+  private forget(blob: string) {
+    for (const [p, e] of this.files) if (e.b === blob && isMarkdown(p)) return
+    this.texts.delete(blob)
+    this.words.delete(blob)
+  }
+
+  private taken(path: string): boolean {
+    const p = path.toLowerCase()
+    return this.paths().some((x) => x.toLowerCase() === p)
+  }
+
+  create(path: string, content: string | Uint8Array): Promise<string> {
+    path = normalizePath(path)
+    return this.run(async () => {
+      if (this.taken(path)) throw new Error(`“${path}” already exists.`)
+      return this.put(path, content)
+    })
+  }
+
+  /** Creates a file under a free name, adding a number if it has to. */
+  createUnique(path: string, content: string | Uint8Array): Promise<string> {
+    path = normalizePath(path)
+    return this.run(async () => {
+      const m = path.match(/^(.*?)(\.[^./]+)?$/s)!
+      let p = path
+      for (let n = 2; this.taken(p); n++) p = `${m[1]} ${n}${m[2] ?? ''}`
+      await this.put(p, content)
+      return p
+    })
+  }
+
+  /** Adds a batch of files in one step. Identical files are skipped; clashing names get a number. */
+  addMany(files: { path: string; data: Uint8Array; time?: number }[]): Promise<{ added: number; skipped: number }> {
+    return this.run(async () => {
+      const names = new Map(this.paths().map((p) => [p.toLowerCase(), this.files.get(p)!.b]))
+      const updates = new Map<string, Entry>()
+      let skipped = 0
+      const blobs = await Promise.all(files.map((f) => this.putObject(f.data)))
+      for (const [i, f] of files.entries()) {
+        const path = normalizePath(f.path)
+        const m = path.match(/^(.*?)(\.[^./]+)?$/s)!
+        let p = path
+        let n = 2
+        while (names.has(p.toLowerCase()) && names.get(p.toLowerCase()) !== blobs[i]) p = `${m[1]} ${n++}${m[2] ?? ''}`
+        if (names.has(p.toLowerCase())) {
+          skipped++
+          continue
+        }
+        names.set(p.toLowerCase(), blobs[i]!)
+        if (isMarkdown(p)) this.texts.set(blobs[i]!, text.decode(f.data))
+        const e = this.next(p, blobs[i]!, f.data.length)
+        updates.set(p, f.time ? { ...e, t: Math.min(Math.round(f.time), e.t) } : e)
+      }
+      await this.commit(updates)
+      return { added: updates.size, skipped }
+    })
+  }
+
+  write(path: string, content: string | Uint8Array): Promise<string> {
+    path = normalizePath(path)
+    return this.run(() => this.put(path, content))
+  }
+
+  /**
+   * Saves an edit made on top of version `base`. If a sync changed the note in
+   * the meantime, both sets of edits are merged and the result is returned.
+   */
+  saveText(path: string, content: string, base: string | null): Promise<SaveResult> {
+    return this.run(async () => {
+      const head = this.files.get(path)
+      let merged = content
+      let keep = false
+      if (head?.b && head.b !== base) {
+        const o = base ? await this.text(base).catch(() => null) : null
+        merged = mergeText(o, await this.text(head.b), content)
+        // Keep what was typed as its own version too, in case the merge reads badly.
+        if (merged !== content) {
+          await this.put(path, content, true)
+          keep = true
+        }
+      }
+      return { blob: await this.put(path, merged, keep), text: merged }
+    })
+  }
+
+  remove(paths: string[]): Promise<void> {
+    return this.run(async () => {
+      const updates = new Map<string, Entry>()
+      for (const p of paths) if (this.exists(p)) updates.set(p, this.next(p, null, 0))
+      await this.commit(updates)
+    })
+  }
+
+  /** Renames files and rewrites the links that point at them, in one step. */
+  rename(moves: [from: string, to: string][]): Promise<void> {
+    const list = moves.map(([a, b]) => [a, normalizePath(b)] as const).filter(([a, b]) => a !== b)
+    return this.run(async () => {
+      const from = new Set(list.map(([a]) => a.toLowerCase()))
+      const map = new Map(list)
+      if (new Set(list.map(([, b]) => b.toLowerCase())).size !== list.length)
+        throw new Error('Two files can’t have the same name.')
+      for (const [a, b] of list) {
+        this.live(a)
+        if (this.taken(b) && !from.has(b.toLowerCase())) throw new Error(`“${b}” already exists.`)
+      }
+      const before = this.paths()
+      const oldLinks = new LinkResolver(before)
+      const newLinks = new LinkResolver(before.map((p) => map.get(p) ?? p))
+      const updates = new Map<string, Entry>()
+
+      const rewritten = new Map<string, { blob: string; size: number }>()
+      for (const p of before) {
+        if (!isMarkdown(p)) continue
+        const src = await this.text(this.live(p).b)
+        const out = relink(src, oldLinks, newLinks, map)
+        if (out === src) continue
+        const data = utf8.encode(out)
+        const blob = await this.putObject(data)
+        this.texts.set(blob, out)
+        rewritten.set(p, { blob, size: data.length })
+      }
+      for (const [a] of list) updates.set(a, { ...this.next(a, null, 0), m: map.get(a)! })
+      for (const [a, b] of list) {
+        const e = this.live(a)
+        const w = rewritten.get(a) ?? { blob: e.b, size: e.s }
+        // The writing hasn't changed, so neither does its date.
+        updates.set(b, { ...this.next(b, w.blob, w.size, { h: [...e.h, strip(e)] }), t: e.t })
+        rewritten.delete(a)
+      }
+      for (const [p, w] of rewritten) updates.set(p, this.next(p, w.blob, w.size))
+      await this.commit(updates)
+    })
+  }
+
+  // ---- history
+
+  history(path: string): VersionInfo[] {
+    const e = this.files.get(path)
+    if (!e) return []
+    return [strip(e), ...[...e.h].reverse()].map((x) => ({ blob: x.b, time: x.t, device: x.d, size: x.s }))
+  }
+
+  versionText(blob: string): Promise<string> {
+    return this.text(blob)
+  }
+
+  deleted(): DeletedInfo[] {
+    const out: DeletedInfo[] = []
+    for (const [path, e] of this.files) {
+      const last = e.h.at(-1)
+      if (e.b === null && !e.m && last?.b && !isHidden(path)) out.push({ path, blob: last.b, time: e.t })
+    }
+    return out.sort((a, b) => b.time - a.time)
+  }
+
+  restore(path: string, blob: string): Promise<void> {
+    return this.run(async () => {
+      if (!this.exists(path) && this.taken(path)) throw new Error(`“${path}” already exists.`)
+      const data = await this.getObject(blob)
+      if (this.files.get(path)?.b !== blob) await this.commit(new Map([[path, this.next(path, blob, data.length)]]))
+    })
+  }
+
+  // ---- search and links
+
+  search(query: string, limit = 60): SearchHit[] {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+    if (!terms.length) return []
+    const hits: (SearchHit & { rank: number; time: number })[] = []
+    for (const [path, e] of this.files) {
+      if (!e.b || !isMarkdown(path) || isHidden(path)) continue
+      const body = this.texts.get(e.b) ?? ''
+      const low = body.toLowerCase()
+      const title = path.toLowerCase()
+      if (!terms.every((t) => title.includes(t) || low.includes(t))) continue
+      const inTitle = terms.every((t) => title.includes(t))
+      const matches: SearchHit['matches'] = []
+      let offset = 0
+      const lines = body.split('\n')
+      for (let i = 0; i < lines.length && matches.length < 4; i++) {
+        const line = lines[i]!
+        const l = line.toLowerCase()
+        const phrase = l.indexOf(query.trim().toLowerCase())
+        const term = phrase >= 0 ? query.trim().toLowerCase() : terms.find((t) => l.includes(t))
+        if (term) {
+          const at = phrase >= 0 ? phrase : l.indexOf(term)
+          const start = Math.max(0, at - 40)
+          const cut = line.slice(start, at + term.length + 100)
+          const lead = start > 0 ? '…' : ''
+          matches.push({
+            line: i,
+            text: lead + cut,
+            from: lead.length + at - start,
+            to: lead.length + at - start + term.length,
+            offset: offset + at,
+          })
+        }
+        offset += line.length + 1
+      }
+      const phraseHit = low.includes(query.trim().toLowerCase())
+      hits.push({ path, title: inTitle, matches, rank: (inTitle ? 2 : 0) + (phraseHit ? 1 : 0), time: e.t })
+    }
+    return hits
+      .sort((a, b) => b.rank - a.rank || b.time - a.time)
+      .slice(0, limit)
+      .map(({ path, title, matches }) => ({ path, title, matches }))
+  }
+
+  backlinks(path: string): Backlink[] {
+    const links = new LinkResolver(this.paths())
+    const out: Backlink[] = []
+    for (const [p, e] of this.files) {
+      if (!e.b || p === path || !isMarkdown(p) || isHidden(p)) continue
+      const body = this.texts.get(e.b) ?? ''
+      for (const l of parseWikiLinks(body)) {
+        if (links.resolve(l.target) !== path) continue
+        const start = body.lastIndexOf('\n', l.from - 1) + 1
+        const end = body.indexOf('\n', l.to)
+        out.push({
+          path: p,
+          text: body
+            .slice(start, end < 0 ? undefined : end)
+            .trim()
+            .slice(0, 300),
+          offset: l.from,
+        })
+      }
+    }
+    return out
+  }
+
+  /** What every file in the vault folder is for. */
+  async describe(): Promise<StoredFile[]> {
+    const what = new Map<string, string>()
+    for (const [p, e] of this.files) {
+      for (const x of e.h) if (x.b && !what.has(x.b)) what.set(x.b, `Earlier version of ${p}`)
+    }
+    for (const [p, e] of this.files) if (e.b) what.set(e.b, p)
+    return (await this.folder.list()).map(({ key, size }) => {
+      const id = objectOfKey(key)
+      const dev = deviceOfKey(key)
+      return {
+        path: key,
+        size,
+        what:
+          key === HEADER_KEY
+            ? 'Key settings and the locked master key (the only file that isn’t encrypted)'
+            : dev
+              ? dev === this.deviceId
+                ? 'This device’s list of files and versions'
+                : 'Another device’s list of files and versions'
+              : id
+                ? (what.get(id) ?? 'Leftover draft, cleaned up when the vault is next opened')
+                : 'Not written by Graphite',
+      }
+    })
+  }
+
+  // ---- password
+
+  changePassword(current: string, next: string): Promise<void> {
+    return this.run(async () => {
+      c.wipe(c.openHeader(this.header, current))
+      const h = c.rewrapHeader(this.header, this.keys, next)
+      await this.folder.write(HEADER_KEY, JSON.stringify(h, null, 2) + '\n')
+      this.header = h
+      this.emit('commit')
+    })
+  }
+
+  /** Takes a password change made on another device, once it proves it knows the master key. */
+  adoptHeader(h: c.VaultHeader): Promise<'adopted' | 'kept'> {
+    return this.run(async () => {
+      if (h.id !== this.header.id) throw new Error('The bucket holds a different vault. Use another prefix.')
+      if (!c.verifyHeader(h, this.keys)) throw new Error('vault.json in the bucket has been altered. Not syncing.')
+      const mine = this.header
+      const newer = h.revision > mine.revision || (h.revision === mine.revision && h.mac > mine.mac)
+      if (!newer) return 'kept'
+      await this.folder.write(HEADER_KEY, JSON.stringify(h, null, 2) + '\n')
+      this.header = h
+      return 'adopted'
+    })
+  }
+
+  // ---- merging with other devices
+
+  static refs(files: Map<string, Entry>): Set<string> {
+    const out = new Set<string>()
+    for (const e of files.values()) {
+      if (e.b) out.add(e.b)
+      for (const x of e.h) if (x.b) out.add(x.b)
+    }
+    return out
+  }
+
+  /** Objects needed before `m` can be merged. */
+  async missing(m: Manifest): Promise<string[]> {
+    const want = new Set<string>()
+    for (const [p, e] of m.files) {
+      const mine = this.files.get(p)
+      const order = mine && compare(e.v, mine.v)
+      if (order === 'before' || (order === 'equal' && mine!.b === e.b)) continue
+      if (e.b) want.add(e.b)
+      for (const x of e.h) if (x.b) want.add(x.b)
+    }
+    const out: string[] = []
+    for (const id of want) if (!(await this.folder.has(objectKey(id)))) out.push(id)
+    return out
+  }
+
+  /** Stores a downloaded object after checking it decrypts to what its name promises. */
+  async receive(id: string, box: Uint8Array): Promise<void> {
+    if (c.objectId(c.open(c.KIND_OBJECT, id, box, this.keys), this.keys) !== id)
+      throw new Error('A downloaded file is damaged.')
+    await this.folder.write(objectKey(id), box)
+  }
+
+  /** Folds another device's state into ours. Every device ends up with the same result. */
+  merge(m: Manifest): Promise<string[]> {
+    return this.run(async () => {
+      const updates = new Map<string, Entry>()
+      for (const [path, theirs] of m.files) {
+        const mine = updates.get(path) ?? this.files.get(path)
+        if (theirs.b && !(await this.folder.has(objectKey(theirs.b)))) continue
+        if (!mine) {
+          updates.set(path, { ...theirs, h: await this.available(theirs.h) })
+          continue
+        }
+        let order = compare(mine.v, theirs.v)
+        if (order === 'equal' && mine.b !== theirs.b) order = 'concurrent'
+        if (order === 'equal' || order === 'after') continue
+        const h = thin(await this.available([...mine.h, ...theirs.h, strip(mine)]), this.deviceId)
+        if (order === 'before') {
+          updates.set(path, {
+            ...theirs,
+            h: path === WORKSPACE_PATH ? [] : h.filter((x) => x.b !== theirs.b || x.t < theirs.t),
+          })
+          continue
+        }
+        for (const [p, e] of await this.reconcile(path, mine, theirs)) updates.set(p, e)
+      }
+      for (const e of updates.values()) if (e.b) await this.warm(e.b, updates)
+      await this.commit(updates)
+      return [...updates.keys()]
+    })
+  }
+
+  private async warm(blob: string, updates: Map<string, Entry>) {
+    for (const [p, e] of updates) if (e.b === blob && isMarkdown(p)) return void (await this.text(blob))
+  }
+
+  private async available(versions: Version[]): Promise<Version[]> {
+    const out: Version[] = []
+    for (const x of versions) if (!x.b || (await this.folder.has(objectKey(x.b)))) out.push(x)
+    return out
+  }
+
+  private async reconcile(path: string, mine: Entry, theirs: Entry): Promise<[string, Entry][]> {
+    const v = joinVV(mine.v, theirs.v)
+    // Both devices sort the two sides the same way, so both reach the same answer.
+    const [older, newer] =
+      mine.t < theirs.t || (mine.t === theirs.t && (mine.b ?? '') < (theirs.b ?? '')) ? [mine, theirs] : [theirs, mine]
+    const h =
+      path === WORKSPACE_PATH
+        ? []
+        : thin(
+            await this.available([...mine.h, ...theirs.h, ...[mine, theirs].map(mine.b === theirs.b ? strip : pin)]),
+            this.deviceId,
+          )
+    if (mine.b === theirs.b) return [[path, { ...strip(newer), v, h, ...(newer.m ? { m: newer.m } : {}) }]]
+
+    const t = this.now()
+    const make = (b: string, s: number): Entry => ({
+      v: bump(v, this.deviceId, t),
+      b,
+      t: newer.t,
+      d: this.deviceId,
+      s,
+      h,
+    })
+
+    // An edit beats a deletion.
+    if (!mine.b || !theirs.b) {
+      const kept = mine.b ? mine : theirs
+      return [[path, make(kept.b!, kept.s)]]
+    }
+
+    if (isMarkdown(path) || path.endsWith('.json')) {
+      const base = commonBase(mine, theirs)
+      const o = base?.b ? await this.text(base.b).catch(() => null) : null
+      const [a, b] = [await this.text(older.b!), await this.text(newer.b!)]
+      const merged = utf8.encode(isMarkdown(path) ? mergeText(o, a, b) : mergeJson(o, a, b))
+      return [[path, make(await this.putObject(merged), merged.length)]]
+    }
+
+    // Pictures and the like can't be merged: keep both, the older one under a new name.
+    const m = basename(path).match(/^(.*?)(\.[^.]+)?$/s)!
+    const copy = join(dirname(path), `${m[1]} (conflict ${older.b!.slice(0, 6)})${m[2] ?? ''}`)
+    const out: [string, Entry][] = [[path, make(newer.b!, newer.s)]]
+    if (!this.exists(copy)) out.push([copy, this.next(copy, older.b, older.s)])
+    return out
+  }
+
+  // ---- for sync
+
+  revision(): number {
+    return this.rev
+  }
+
+  /** An encrypted manifest and the objects it needs, taken at one moment. */
+  snapshot(): Promise<{ rev: number; manifest: Uint8Array; refs: Set<string> }> {
+    return this.run(async () => ({
+      rev: this.rev,
+      manifest: await this.encodeManifest(),
+      refs: Vault.refs(this.files),
+    }))
+  }
+
+  /**
+   * Given the unreferenced objects in the bucket, returns those that have been
+   * unreferenced long enough that no device can still be about to use them.
+   */
+  expire(unused: string[], after = 14 * DAY): Promise<string[]> {
+    return this.run(async () => {
+      const now = this.now()
+      const gc: Record<string, number> = {}
+      for (const id of unused) gc[id] = this.gc[id] ?? now
+      this.gc = gc
+      await this.persist()
+      return unused.filter((id) => now - gc[id]! >= after)
+    })
+  }
+
+  private async collectLocal(manifests: Manifest[]) {
+    const refs = new Set<string>()
+    for (const m of manifests) for (const id of Vault.refs(m.files)) refs.add(id)
+    for (const f of await this.folder.list()) {
+      const old = Date.now() - f.time > DAY
+      const id = objectOfKey(f.key)
+      if (old && ((id && !refs.has(id)) || /(^|\/)\.tmp-[0-9a-f]{12}$/.test(f.key))) await this.folder.remove(f.key)
+    }
+  }
+}
+
+/** Points links at files' new names, leaving headings and aliases alone. */
+function relink(src: string, before: LinkResolver, after: LinkResolver, map: Map<string, string>): string {
+  let out = ''
+  let at = 0
+  for (const l of parseWikiLinks(src)) {
+    const old = l.target && before.resolve(l.target)
+    const to = old && (map.get(old) ?? old)
+    if (!to || after.resolve(l.target) === to) {
+      // Still resolves, but follow a rename even when the old text happens to work.
+      if (!old || !map.has(old) || titleOf(old) === titleOf(to || '')) continue
+    }
+    const raw = src.slice(l.from, l.to)
+    const open = l.embed ? 3 : 2
+    const rest = raw.slice(open).match(/^[^\]|#]*/)![0].length
+    out += src.slice(at, l.from) + raw.slice(0, open) + after.linkText(to as string) + raw.slice(open + rest)
+    at = l.to
+  }
+  return out + src.slice(at)
+}

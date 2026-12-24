@@ -1,0 +1,291 @@
+import { EventEmitter } from 'node:events'
+import type { DeviceInfo, SyncStatus } from '../shared/types.ts'
+import { parseHeader } from './crypto.ts'
+import type { Remote } from './s3.ts'
+import { deviceKey, deviceOfKey, HEADER_KEY, objectKey, objectOfKey } from './store.ts'
+import { Vault } from './vault.ts'
+
+const HEADER_EVERY = 10
+
+export class IdentityClash extends Error {
+  constructor() {
+    super(
+      'Another copy of this vault is syncing as this device. Lock and unlock the vault to give this copy its own identity.',
+    )
+  }
+}
+
+export interface SyncerOptions {
+  pollMs?: number
+  /** Called after our manifest reaches the bucket. */
+  onPushed?: (rev: number) => void
+  /** Called when another copy turns out to be using our identity. */
+  onClash?: () => void
+}
+
+/**
+ * Sync in four steps: read the other devices' manifests, fetch the objects they
+ * mention, merge, then upload our objects and finally our manifest.
+ *
+ * Objects never change once written, and each manifest has exactly one writer,
+ * so two devices can never overwrite each other. Our work becomes visible to
+ * others all at once, when the manifest lands.
+ */
+export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
+  status: SyncStatus = { state: 'idle', pending: false, lastSync: null, progress: null, error: null }
+  private etags = new Map<string, string>()
+  private devices = new Map<string, DeviceInfo>()
+  private sent = new Set<string>()
+  private remoteHas: Set<string> | null = null
+  private pushedRev = -1
+  private pushedHeader = ''
+  private passes = 0
+  private failures = 0
+  private timer: NodeJS.Timeout | null = null
+  private running: Promise<void> | null = null
+  private again = false
+  private stopped = false
+
+  constructor(
+    private vault: Vault,
+    private remote: Remote,
+    private opts: SyncerOptions = {},
+  ) {
+    super()
+    vault.on('commit', this.onCommit)
+  }
+
+  private onCommit = () => {
+    this.set({ pending: true })
+    if (!this.running) this.schedule(this.failures ? this.backoff() : 3000)
+    else this.again = true
+  }
+
+  private backoff = () => Math.min(15_000 * 2 ** (this.failures - 1), 300_000)
+
+  start() {
+    this.schedule(0)
+  }
+
+  async stop() {
+    this.stopped = true
+    this.vault.off('commit', this.onCommit)
+    if (this.timer) clearTimeout(this.timer)
+    await this.running?.catch(() => {})
+  }
+
+  private schedule(ms: number) {
+    if (this.stopped || this.opts.pollMs === 0) return
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = setTimeout(() => void this.sync().catch(() => {}), ms)
+  }
+
+  private set(patch: Partial<SyncStatus>) {
+    this.status = { ...this.status, ...patch }
+    this.emit('status', this.status)
+  }
+
+  /** Runs a full sync, or joins the one in progress. */
+  sync(): Promise<void> {
+    if (this.stopped) return Promise.resolve()
+    if (this.running) {
+      this.again = true
+      return this.running
+    }
+    if (this.timer) clearTimeout(this.timer)
+    this.running = (async () => {
+      this.set({ state: 'syncing' })
+      try {
+        do {
+          this.again = false
+          await this.pass()
+        } while (this.again && !this.stopped)
+        this.failures = 0
+        this.set({
+          state: 'idle',
+          pending: this.vault.revision() !== this.pushedRev,
+          lastSync: Date.now(),
+          error: null,
+          progress: null,
+        })
+      } catch (e) {
+        this.failures++
+        if (e instanceof IdentityClash) this.opts.onClash?.()
+        this.set({ state: 'error', error: (e as Error).message, progress: null })
+        throw e
+      } finally {
+        this.running = null
+        this.schedule(this.failures ? this.backoff() : (this.opts.pollMs ?? 60_000))
+      }
+    })()
+    return this.running
+  }
+
+  private async pass() {
+    const first = this.remoteHas === null
+    if (first || this.passes % HEADER_EVERY === 0 || this.pushedHeader !== this.vault.header.mac)
+      await this.syncHeader()
+    this.passes++
+
+    const problems: Error[] = []
+    const listing = (await this.remote.list('devices/')).flatMap((it) => {
+      const id = deviceOfKey(it.key)
+      return id ? [{ ...it, id }] : []
+    })
+    for (const id of this.devices.keys()) if (!listing.some((l) => l.id === id)) this.devices.delete(id)
+
+    const refs = new Set<string>()
+    let sawAll = first
+    for (const item of listing) {
+      if (item.etag && this.etags.get(item.id) === item.etag) continue
+      const got = await this.remote.get(item.key)
+      if (!got) {
+        sawAll = false
+        continue
+      }
+      try {
+        const m = await this.vault.decodeManifest(item.id, got.data)
+        this.devices.set(item.id, {
+          id: item.id,
+          name: m.name,
+          updated: m.updated,
+          self: item.id === this.vault.deviceId,
+        })
+        for (const id of Vault.refs(m.files)) refs.add(id)
+        if (item.id === this.vault.deviceId) {
+          if (first ? m.rev > this.vault.revision() : !this.sent.has(`${m.rev}/${m.updated}`)) throw new IdentityClash()
+          if (first && m.rev === this.vault.revision()) this.pushedRev = m.rev
+        } else {
+          const complete = await this.fetchObjects(await this.vault.missing(m), problems)
+          await this.vault.merge(m)
+          if (!complete) {
+            sawAll = false
+            continue
+          }
+        }
+        this.etags.set(item.id, item.etag)
+      } catch (e) {
+        if (e instanceof IdentityClash) throw e
+        sawAll = false
+        problems.push(e as Error)
+      }
+    }
+
+    if (!this.remoteHas) {
+      const has = new Set<string>()
+      for (const it of await this.remote.list('objects/')) {
+        const id = objectOfKey(it.key)
+        if (id) has.add(id)
+      }
+      this.remoteHas = has
+    }
+
+    const snap = await this.vault.snapshot()
+    await this.pushObjects([...snap.refs].filter((id) => !this.remoteHas!.has(id)))
+    if (snap.rev !== this.pushedRev || !listing.some((l) => l.id === this.vault.deviceId)) {
+      // Everything the manifest mentions is already in the bucket by now.
+      const { updated } = await this.vault.decodeManifest(this.vault.deviceId, snap.manifest)
+      this.sent.add(`${snap.rev}/${updated}`)
+      const { etag } = await this.remote.put(deviceKey(this.vault.deviceId), snap.manifest)
+      this.etags.set(this.vault.deviceId, etag)
+      this.devices.set(this.vault.deviceId, {
+        id: this.vault.deviceId,
+        name: this.vault.deviceName,
+        updated,
+        self: true,
+      })
+      this.pushedRev = snap.rev
+      this.opts.onPushed?.(snap.rev)
+    }
+
+    if (sawAll && !problems.length) await this.collect(new Set([...refs, ...snap.refs]))
+    if (problems.length) throw problems[0]!
+  }
+
+  private async syncHeader() {
+    const got = await this.remote.get(HEADER_KEY)
+    if (got) {
+      const h = parseHeader(new TextDecoder().decode(got.data))
+      const kept = (await this.vault.adoptHeader(h)) === 'kept'
+      if (!kept || h.mac === this.vault.header.mac) {
+        this.pushedHeader = this.vault.header.mac
+        return
+      }
+    } else if ((await this.remote.list('')).some((it) => !/^test-/.test(it.key) && this.remoteHas === null)) {
+      if ((await this.remote.list('devices/')).length === 0)
+        throw new Error(
+          'That bucket already has other files in it. Set a prefix, such as “graphite”, to keep them apart.',
+        )
+    }
+    const { header } = this.vault
+    await this.remote.put(HEADER_KEY, new TextEncoder().encode(JSON.stringify(header, null, 2) + '\n'))
+    this.pushedHeader = header.mac
+  }
+
+  private async fetchObjects(ids: string[], problems: Error[]): Promise<boolean> {
+    let ok = true
+    await this.each(ids, async (id) => {
+      const got = await this.remote.get(objectKey(id))
+      if (!got) {
+        ok = false
+        return
+      }
+      try {
+        await this.vault.receive(id, got.data)
+        this.remoteHas?.add(id)
+      } catch (e) {
+        ok = false
+        problems.push(e as Error)
+      }
+    })
+    return ok
+  }
+
+  private pushObjects(ids: string[]) {
+    return this.each(ids, async (id) => {
+      const data = await this.vault.folder.read(objectKey(id)).catch(() => null)
+      if (!data) return
+      await this.remote.put(objectKey(id), data)
+      this.remoteHas!.add(id)
+    })
+  }
+
+  /** Runs `fn` over the items, eight at a time. */
+  private async each(ids: string[], fn: (id: string) => Promise<void>) {
+    let next = 0
+    let done = 0
+    const show = ids.length > 20
+    const worker = async () => {
+      while (next < ids.length) {
+        if (this.stopped) throw new Error('Sync stopped.')
+        await fn(ids[next++]!)
+        done++
+        if (show && done % 10 === 0) this.set({ progress: { done, total: ids.length } })
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(8, ids.length) }, worker))
+    if (show) this.set({ progress: null })
+  }
+
+  /** Deletes remote objects that no device has mentioned for two weeks. */
+  private async collect(refs: Set<string>) {
+    const unused = [...this.remoteHas!].filter((id) => !refs.has(id))
+    for (const id of await this.vault.expire(unused)) {
+      await this.remote.delete(objectKey(id))
+      this.remoteHas!.delete(id)
+    }
+  }
+
+  listDevices(): DeviceInfo[] {
+    return [...this.devices.values()].sort((a, b) => b.updated - a.updated)
+  }
+
+  /** Removes a retired device's manifest. Its notes were merged long ago. */
+  async forgetDevice(id: string) {
+    if (id === this.vault.deviceId) throw new Error('You can’t remove the device you’re using.')
+    await this.sync()
+    await this.remote.delete(deviceKey(id))
+    this.devices.delete(id)
+    this.etags.delete(id)
+  }
+}
