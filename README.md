@@ -2,12 +2,23 @@
 
 # Graphite
 
-An encrypted markdown journal for Linux, macOS and Windows. You write plain markdown and see it formatted as you type. Everything that reaches the disk or S3 is encrypted.
+**A markdown journal that's fully encrypted and syncs itself through S3.**
+
+Point it at a bucket and your notes stay in step on every device. There's no Syncthing to keep running, no sync server to host and no Graphite account. Everything is encrypted before it reaches your disk or the bucket, so your storage provider only ever holds data it can't read.
 
 ![A daily note in Graphite, with the calendar and file list beside it](docs/screenshot.png)
 
 > [!WARNING]
 > Graphite is alpha software and hasn't been independently audited. Keep a backup of anything you can't lose: **Settings → Vault → Export → Encrypted archive** makes one that opens without Graphite.
+
+## Encrypted sync, built in
+
+- **Your own storage.** Enter a bucket and its keys in **Settings → Sync**. It uses the standard S3 API, so Amazon S3, Cloudflare R2, Backblaze B2, MinIO and others should work; so far it's only been tested with SeaweedFS. On another device, enter the same bucket and your vault password.
+- **Encrypted everywhere.** Notes, titles, folders, pictures, settings and even the S3 keys are encrypted on disk, not just in the bucket.
+- **Edit on several devices at once, even offline.** Changes to the same note are merged. Where two devices changed the same words, both versions are kept.
+- **All or nothing.** Other devices see a finished sync or none of it, never half.
+
+[How it works](docs/FORMAT.md), and [what it doesn't protect](#what-is-and-isnt-protected).
 
 ## Install
 
@@ -20,13 +31,12 @@ To run it from source, with Node 24 or later:
     npm install
     npm start
 
-## What it does
+## What else it does
 
 - **Live preview.** Markdown syntax appears only around the cursor.
 - **Links.** `[[Title]]`, `[[Title#Heading|shown text]]`, `![[picture.png]]`, completion, backlinks. Renaming a note updates links to it.
 - **Daily notes** in `daily_notes/YYYY-MM-DD.md`, or a folder and date format you choose. Changing the format renames the notes you have and updates their links. The calendar shades each day by how much you wrote.
 - **Vaults.** Each is a folder protected by a master password. Lock with Ctrl+L, after inactivity, or on sleep.
-- **Sync** through any S3-compatible storage. Devices can edit at the same time, even offline.
 - **History and undelete** for every note.
 - **Import** a folder of markdown, keeping its subfolders, pictures and note dates. From an Obsidian vault, its daily note folder, date format, template and attachment settings come too. **Export** a note, folder or vault as Markdown, web pages, PDF, Word or JSON, as an encrypted `.7z` of plain Markdown files that opens without Graphite (`7z x file.7z`), or as a backup of the vault itself.
 - **Themes**, custom themes, accent colors, any installed font, and custom CSS.
