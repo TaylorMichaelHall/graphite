@@ -41,4 +41,4 @@ From an up-to-date `main`:
     npm version patch      # or minor; commits the new version and tags it
     git push --follow-tags
 
-The tag starts the [release workflow](.github/workflows/release.yml), which runs every check, builds the app and publishes it.
+The tag starts the [release workflow](.github/workflows/release.yml), which runs every check, builds the app and publishes it. To try the builds without publishing, run that workflow by hand on `main`.
