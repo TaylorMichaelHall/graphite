@@ -592,6 +592,7 @@ async function folding() {
 
   // A huge note is listed to its end.
   await call(page, 'createNote', 'Huge.md', `${'# H\n\nSome *text* here.\n\n'.repeat(12_000)}# Very last`)
+  await page.waitForSelector('.tree >> text="Huge"')
   await openNote(page, 'Huge')
   await until(
     'the end of a huge note',
