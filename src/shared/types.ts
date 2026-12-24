@@ -174,6 +174,9 @@ export interface AppState {
   configPath: string
 }
 
+/** The most notes one search shows. */
+export const SEARCH_LIMIT = 60
+
 export interface SearchHit {
   path: string
   title: boolean

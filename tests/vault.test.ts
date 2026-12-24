@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, expect, test } from 'vitest'
 import { Vault } from '../src/core/vault.ts'
+import { NO_FILTER } from '../src/shared/search.ts'
 import { allBytes, cleanup, contents, device, FAST, PASSWORD, tmp } from './helpers.ts'
 
 afterAll(cleanup)
@@ -148,9 +149,10 @@ test('search and backlinks', async () => {
   await v.create('Garden.md', 'tomatoes')
   await v.create('log.md', 'line\nplanted in [[garden]] today')
   expect(v.backlinks('Garden.md')).toMatchObject([{ path: 'log.md', text: 'planted in [[garden]] today' }])
-  const [hit] = v.search('planted today')
+  const find = (q: string) => v.search(q, NO_FILTER, { dailyFolder: '', dailyFormat: 'YYYY-MM-DD' })
+  const [hit] = find('planted today')
   expect(hit!.path).toBe('log.md')
-  const m = v.search('PLANTED')[0]!.matches[0]!
+  const m = find('PLANTED')[0]!.matches[0]!
   expect(m.text.slice(m.from, m.to)).toBe('planted')
-  expect(v.search('garden')[0]!.path).toBe('Garden.md')
+  expect(find('garden')[0]!.path).toBe('Garden.md')
 })

@@ -1,3 +1,4 @@
+import type { SearchFilter } from './search.ts'
 import type {
   AppState,
   Backlink,
@@ -51,7 +52,7 @@ export interface Api {
   undelete(paths: string[]): void
   /** Deletes files in the trash for good. */
   erase(paths: string[]): void
-  search(query: string): SearchHit[]
+  search(query: string, filter: SearchFilter): SearchHit[]
   backlinks(path: string): Backlink[]
 
   getSettings(): Settings

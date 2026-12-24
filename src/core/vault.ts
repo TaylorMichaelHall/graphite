@@ -1,8 +1,12 @@
 import { EventEmitter } from 'node:events'
 import { promisify } from 'node:util'
 import { gunzip, gzip } from 'node:zlib'
+import type { DailyNames } from '../shared/daily.ts'
+import { dateOfDaily, isoDate } from '../shared/daily.ts'
 import { LinkResolver, parseWikiLinks } from '../shared/links.ts'
 import { basename, dirname, isHidden, isMarkdown, join, normalizePath, titleOf } from '../shared/paths.ts'
+import type { SearchFilter } from '../shared/search.ts'
+import { fold, locate, parseQuery } from '../shared/search.ts'
 import type {
   Backlink,
   DeletedInfo,
@@ -12,7 +16,7 @@ import type {
   StoredFile,
   VersionInfo,
 } from '../shared/types.ts'
-import { WORKSPACE_PATH } from '../shared/types.ts'
+import { SEARCH_LIMIT, WORKSPACE_PATH } from '../shared/types.ts'
 import * as c from './crypto.ts'
 import { mergeJson, mergeText } from './merge.ts'
 import { deviceKey, deviceOfKey, Folder, HEADER_KEY, objectKey, objectOfKey } from './store.ts'
@@ -532,42 +536,52 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
 
   // ---- search and links
 
-  search(query: string, limit = 60): SearchHit[] {
-    const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+  /** Notes with every word or quoted phrase of the query in them. Daily notes are dated by their day, others by their last change. */
+  search(query: string, filter: SearchFilter, daily: DailyNames, limit = SEARCH_LIMIT): SearchHit[] {
+    const terms = parseQuery(query)
     if (!terms.length) return []
+    const whole = terms.join(' ')
     const hits: (SearchHit & { rank: number; time: number })[] = []
     for (const [path, e] of this.files) {
       if (!e.b || !isMarkdown(path) || isHidden(path)) continue
+      if (filter.folder && !path.startsWith(filter.folder + '/')) continue
+      if (filter.from || filter.to) {
+        const day = isoDate(dateOfDaily(daily, path) ?? new Date(e.t))
+        if ((filter.from && day < filter.from) || (filter.to && day > filter.to)) continue
+      }
       const body = this.texts.get(e.b) ?? ''
-      const low = body.toLowerCase()
-      const title = path.toLowerCase()
+      const low = fold(body)
+      const title = fold(path.slice(0, -3))
       if (!terms.every((t) => title.includes(t) || low.includes(t))) continue
-      const inTitle = terms.every((t) => title.includes(t))
       const matches: SearchHit['matches'] = []
       let offset = 0
       const lines = body.split('\n')
+      const folded = low.split('\n')
       for (let i = 0; i < lines.length && matches.length < 4; i++) {
         const line = lines[i]!
-        const l = line.toLowerCase()
-        const phrase = l.indexOf(query.trim().toLowerCase())
-        const term = phrase >= 0 ? query.trim().toLowerCase() : terms.find((t) => l.includes(t))
-        if (term) {
-          const at = phrase >= 0 ? phrase : l.indexOf(term)
-          const start = Math.max(0, at - 40)
-          const cut = line.slice(start, at + term.length + 100)
+        const term = [whole, ...terms].find((t) => folded[i]!.includes(t))
+        const at = term && locate(line, term)
+        if (at) {
+          const start = Math.max(0, at.from - 40)
           const lead = start > 0 ? '…' : ''
           matches.push({
             line: i,
-            text: lead + cut,
-            from: lead.length + at - start,
-            to: lead.length + at - start + term.length,
-            offset: offset + at,
+            text: lead + line.slice(start, at.to + 100),
+            from: lead.length + at.from - start,
+            to: lead.length + at.to - start,
+            offset: offset + at.from,
           })
         }
         offset += line.length + 1
       }
-      const phraseHit = low.includes(query.trim().toLowerCase())
-      hits.push({ path, title: inTitle, matches, rank: (inTitle ? 2 : 0) + (phraseHit ? 1 : 0), time: e.t })
+      const inTitle = terms.every((t) => title.includes(t))
+      hits.push({
+        path,
+        title: inTitle,
+        matches,
+        rank: (inTitle ? 2 : 0) + (low.includes(whole) ? 1 : 0),
+        time: e.t,
+      })
     }
     return hits
       .sort((a, b) => b.rank - a.rank || b.time - a.time)

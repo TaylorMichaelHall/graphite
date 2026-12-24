@@ -640,6 +640,24 @@ async function organizing() {
   await until('next filed day', async () => (await editorText(page)) === 'day 3')
   assert.equal((await paths()).length, before)
 
+  // Searching by folder and date.
+  await page.keyboard.press('Control+Shift+f')
+  await page.keyboard.type('"DÁY 3"')
+  await until('found by phrase', async () => (await page.locator('.snippet mark').allInnerTexts()).join() === 'day 3')
+  await page.selectOption('.filters [aria-label=Dates]', String(year - 2))
+  await page.waitForSelector('text=/^Nothing found.*with these filters/')
+  await page.selectOption('.filters [aria-label=Dates]', String(year - 1))
+  await page.selectOption('.filters [aria-label=Folder]', 'daily_notes')
+  await until('found by year', async () => (await page.locator('.snippet mark').count()) === 1)
+  await shot(page, 'search-filters')
+  await page.selectOption('.filters [aria-label=Dates]', 'custom')
+  await page.fill('.filters [aria-label=From]', `${old}4`)
+  await page.waitForSelector('text=/^Nothing found/')
+  await page.fill('.filters [aria-label=From]', `${old}3`)
+  await until('found by date', async () => (await page.locator('.snippet mark').count()) === 1)
+  await shot(page, 'search-dates')
+  await page.keyboard.press('Escape')
+
   // Picking a month from another year.
   const title = page.locator('.calendar .month')
   await title.click()

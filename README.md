@@ -35,6 +35,7 @@ To run it from source, with Node 24 or later:
 
 - **Live preview.** Markdown syntax appears only around the cursor.
 - **Links.** `[[Title]]`, `[[Title#Heading|shown text]]`, `![[picture.png]]`, completion, backlinks. Renaming a note updates links to it.
+- **Search** the text of every note. Accents don't matter, "quotes" find an exact phrase, and you can limit it to a folder or dates.
 - **Daily notes** in `daily_notes/YYYY-MM-DD.md`, or a folder and date format you choose. Changing the format renames the notes you have and updates their links. The calendar shades each day by how much you wrote, and finds days you've filed in subfolders, such as one per year. Click the month's name to jump to any month of any year.
 - **Vaults.** Each is a folder protected by a master password. Lock with Ctrl+L, after inactivity, or on sleep.
 - **History** for every note, and a **trash** that keeps deleted notes until you empty it. Deleting forever also erases a note's earlier versions, on every device that syncs.

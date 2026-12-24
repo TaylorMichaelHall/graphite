@@ -674,7 +674,13 @@ export function Shell({ app }: { app: AppState }) {
         />
       )}
       {overlay?.kind === 'search' && (
-        <Search initial={overlay.q} onOpen={(path, offset) => open({ path, offset })} onClose={overlayClose} />
+        <Search
+          initial={overlay.q}
+          list={index.list}
+          daily={daily}
+          onOpen={(path, offset) => open({ path, offset })}
+          onClose={overlayClose}
+        />
       )}
       {overlay?.kind === 'history' && (
         <History

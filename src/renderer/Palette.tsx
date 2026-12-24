@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { DailyNames } from '../shared/daily.ts'
+import { dateOfDaily, isoDate } from '../shared/daily.ts'
 import { basename, dirname, isHidden, isMarkdown, titleOf } from '../shared/paths.ts'
+import type { SearchFilter } from '../shared/search.ts'
+import { fold, NO_FILTER } from '../shared/search.ts'
 import type { FileInfo, SearchHit } from '../shared/types.ts'
+import { SEARCH_LIMIT } from '../shared/types.ts'
 import { api } from './api.ts'
 import { Modal } from './ui.tsx'
 
 /** Scores a loose match, or returns -1. Runs of letters and word starts count for more. */
 export function fuzzy(query: string, text: string): number {
-  const q = query.toLowerCase()
-  const t = text.toLowerCase()
+  const q = fold(query)
+  const t = fold(text)
   const direct = t.indexOf(q)
   if (direct >= 0) return 1000 - direct - t.length / 100
   let score = 0
@@ -89,10 +94,14 @@ export function QuickOpen({
 
 export function Search({
   initial,
+  list,
+  daily,
   onOpen,
   onClose,
 }: {
   initial: string
+  list: FileInfo[]
+  daily: DailyNames
   onOpen: (p: string, offset?: number) => void
   onClose: () => void
 }) {
@@ -100,10 +109,11 @@ export function Search({
   const [i, setI] = useState(0)
   const [hits, setHits] = useState<SearchHit[]>([])
   const [ran, setRan] = useState('')
+  const [filter, setFilter] = useState(NO_FILTER)
   useEffect(() => {
     let live = true
     const t = setTimeout(async () => {
-      const r = q.trim() ? await api.search(q).catch(() => []) : []
+      const r = q.trim() ? await api.search(q, filter).catch(() => []) : []
       if (!live) return
       setHits(r)
       setRan(q.trim())
@@ -113,7 +123,7 @@ export function Search({
       live = false
       clearTimeout(t)
     }
-  }, [q])
+  }, [q, filter])
   const flat: { path: string; m: SearchHit['matches'][number] | null }[] = hits.flatMap((h) =>
     (h.matches.length ? h.matches : [null]).map((m) => ({ path: h.path, m })),
   )
@@ -127,6 +137,7 @@ export function Search({
   return (
     <Modal onClose={onClose} className="palette" label="Search notes">
       <Picker q={q} setQ={setQ} i={i} setI={setI} count={flat.length} choose={choose} placeholder="Search every note" />
+      <Filters list={list} daily={daily} filter={filter} setFilter={setFilter} />
       <ul role="listbox" id="picks">
         {hits.map((h) => (
           <li key={h.path} role="group">
@@ -154,9 +165,105 @@ export function Search({
             </ul>
           </li>
         ))}
-        {ran && !hits.length && <li className="none">Nothing found for “{ran}”.</li>}
+        {hits.length === SEARCH_LIMIT && (
+          <li className="none">
+            Only the first {SEARCH_LIMIT} notes are shown. Add a word or a filter to narrow it down.
+          </li>
+        )}
+        {ran && !hits.length && (
+          <li className="none">
+            Nothing found for {ran}
+            {filter === NO_FILTER ? '.' : ' with these filters.'}
+          </li>
+        )}
+        {!ran && (
+          <li className="none">
+            Put words in "quotes" to find them together. Daily notes are dated by their day, other notes by when they
+            last changed.
+          </li>
+        )}
       </ul>
     </Modal>
+  )
+}
+
+const DATES = [
+  ['', 'Any date'],
+  ['week', 'Past week'],
+  ['month', 'Past month'],
+  ['year', 'Past year'],
+] as const
+
+/** Narrows a search to a folder or some dates. */
+function Filters({
+  list,
+  daily,
+  filter,
+  setFilter,
+}: {
+  list: FileInfo[]
+  daily: DailyNames
+  filter: SearchFilter
+  setFilter: (f: SearchFilter) => void
+}) {
+  const [when, setWhen] = useState('')
+  const { folders, years } = useMemo(() => {
+    const folders = new Set<string>()
+    const years = new Set<number>()
+    for (const f of list) {
+      if (!isMarkdown(f.path) || isHidden(f.path)) continue
+      for (let d = dirname(f.path); d; d = dirname(d)) folders.add(d)
+      years.add((dateOfDaily(daily, f.path) ?? new Date(f.time)).getFullYear())
+    }
+    return {
+      folders: [...folders].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+      years: [...years].sort((a, b) => b - a),
+    }
+  }, [list, daily.dailyFolder, daily.dailyFormat])
+  const change = (patch: Partial<SearchFilter>) => {
+    const next = { ...filter, ...patch }
+    setFilter(next.folder || next.from || next.to ? next : NO_FILTER)
+  }
+  const pickDates = (w: string) => {
+    setWhen(w)
+    const now = new Date()
+    const [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()]
+    if (w === 'custom') return
+    if (w === '') change({ from: '', to: '' })
+    else if (w === 'week') change({ from: isoDate(new Date(y, m, d - 7)), to: '' })
+    else if (w === 'month') change({ from: isoDate(new Date(y, m, d - 30)), to: '' })
+    else if (w === 'year') change({ from: isoDate(new Date(y, m, d - 365)), to: '' })
+    else change({ from: `${w.padStart(4, '0')}-01-01`, to: `${w.padStart(4, '0')}-12-31` })
+  }
+  return (
+    <div className="filters">
+      <select aria-label="Folder" value={filter.folder} onChange={(e) => change({ folder: e.target.value })}>
+        <option value="">All folders</option>
+        {folders.map((f) => (
+          <option key={f}>{f}</option>
+        ))}
+      </select>
+      <select aria-label="Dates" value={when} onChange={(e) => pickDates(e.target.value)}>
+        {DATES.map(([v, label]) => (
+          <option key={v} value={v}>
+            {label}
+          </option>
+        ))}
+        {years.map((y) => (
+          <option key={y} value={y}>
+            {y}
+          </option>
+        ))}
+        <option value="custom">Between…</option>
+      </select>
+      {when === 'custom' && (
+        <div className="between">
+          <input type="date" aria-label="From" value={filter.from} onChange={(e) => change({ from: e.target.value })} />
+          <span>to</span>
+          <input type="date" aria-label="To" value={filter.to} onChange={(e) => change({ to: e.target.value })} />
+        </div>
+      )}
+    </div>
   )
 }
 

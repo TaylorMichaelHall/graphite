@@ -1113,7 +1113,7 @@ main {
   width: 600px;
   margin-top: 11vh;
 }
-.palette input {
+.palette input:not([type="date"]) {
   width: 100%;
   border: 0;
   border-bottom: 1px solid var(--line);
@@ -1122,6 +1122,26 @@ main {
   font-size: 17px;
   background: none;
   outline: 0;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.filters select {
+  max-width: 220px;
+}
+.filters .between {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.filters span {
+  color: var(--lead);
 }
 .palette > .modal-body > ul {
   max-height: 56vh;
