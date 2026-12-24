@@ -63,6 +63,9 @@ export interface Workspace {
   sidebarWidth: number
   showHidden: boolean
   recent: string[]
+  outline: boolean
+  /** What's folded in each note, as numbers standing for its headings and list items. */
+  folds: Record<string, number[]>
 }
 
 export const DEFAULT_WORKSPACE: Workspace = {
@@ -74,6 +77,8 @@ export const DEFAULT_WORKSPACE: Workspace = {
   sidebarWidth: 272,
   showHidden: false,
   recent: [],
+  outline: false,
+  folds: {},
 }
 
 export interface S3Config {

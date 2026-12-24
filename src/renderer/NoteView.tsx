@@ -1,4 +1,5 @@
 import { EditorSelection, EditorState } from '@codemirror/state'
+import type { ViewUpdate } from '@codemirror/view'
 import { EditorView } from '@codemirror/view'
 import { useEffect, useRef, useState } from 'react'
 import { dateOfDaily } from '../shared/daily.ts'
@@ -6,11 +7,13 @@ import { basename, dirname, isImage, isMarkdown, join, titleOf } from '../shared
 import type { Backlink, Settings } from '../shared/types.ts'
 import { api, on } from './api.ts'
 import { NoteBuffer } from './editor/buffer.ts'
+import { foldAll, foldKeys, restoreFolds, unfoldAll } from './editor/fold.ts'
 import type { PreviewHost } from './editor/preview.ts'
 import { refreshPreview } from './editor/preview.ts'
 import { editorSetup } from './editor/setup.ts'
 import type { Files } from './files.ts'
 import { files } from './files.ts'
+import { Outline } from './Outline.tsx'
 
 export interface Target {
   /** Stays the same while a note is open, even if it's renamed. */
@@ -28,6 +31,8 @@ export interface NoteHandle {
   move(to: string, rename: () => Promise<void>): Promise<void>
   save(): Promise<void>
   position(): { cursor: number; scroll: number }
+  folds(): number[]
+  fold(all: boolean): void
   focus(): void
 }
 
@@ -35,6 +40,9 @@ interface Props {
   target: Target
   settings: Settings
   index: Files
+  /** What was folded when this note was last open. */
+  folds: number[]
+  outline: boolean
   handle: React.RefObject<NoteHandle | null>
   onOpen(t: Target): void
   onLink(target: string, heading: string): void
@@ -42,6 +50,7 @@ interface Props {
   onRename(path: string, to: string): Promise<void>
   onGone(path: string): void
   onDay(step: number): void
+  onOutline(): void
   onError(message: string | null): void
 }
 
@@ -106,6 +115,8 @@ function Note(p: Props) {
   const host = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
+  const [shown, setShown] = useState<EditorView | null>(null)
+  const watchers = useRef(new Set<(u: ViewUpdate) => void>())
   const [links, setLinks] = useState<Backlink[]>([])
   const props = useRef(p)
   props.current = p
@@ -162,7 +173,10 @@ function Note(p: Props) {
               spellcheck: settings.spellcheck,
               onError: (m) => props.current.onError(m),
             }),
-            EditorView.updateListener.of((u) => buffer?.onUpdate(u)),
+            EditorView.updateListener.of((u) => {
+              buffer?.onUpdate(u)
+              for (const w of watchers.current) w(u)
+            }),
           ],
         }),
       })
@@ -170,7 +184,9 @@ function Note(p: Props) {
         onGone: () => props.current.onGone(buffer.path),
         onError: (m) => props.current.onError(m && `This note couldn’t be saved: ${m} Trying again.`),
       })
+      restoreFolds(v, props.current.folds)
       view.current = v
+      setShown(v)
       if ((target.offset !== undefined && target.scroll === undefined) || headed !== null)
         v.dispatch({ effects: EditorView.scrollIntoView(at, { y: headed !== null ? 'start' : 'center', yMargin: 40 }) })
       if (target.scroll) requestAnimationFrame(() => scroller.current && (scroller.current.scrollTop = target.scroll!))
@@ -179,6 +195,8 @@ function Note(p: Props) {
         save: () => buffer.save(),
         move: (to, rename) => buffer.move(to, rename),
         position: () => ({ cursor: v.state.selection.main.head, scroll: scroller.current?.scrollTop ?? 0 }),
+        folds: () => foldKeys(v.state),
+        fold: (all) => (all ? foldAll : unfoldAll)(v),
         focus: () => v.focus(),
       }
       const off = on('files', (changed) => {
@@ -221,44 +239,47 @@ function Note(p: Props) {
   }, [path, index])
 
   return (
-    <div className="note" ref={scroller}>
-      <article
-        onMouseDown={(e) => {
-          // Clicking the empty space around the text puts the cursor in it.
-          if (e.target !== e.currentTarget || !view.current) return
-          e.preventDefault()
-          view.current.dispatch({ selection: { anchor: view.current.state.doc.length } })
-          view.current.focus()
-        }}
-      >
-        {day ? (
-          <DayTitle day={day} onDay={p.onDay} />
-        ) : (
-          <Title
-            key={path}
-            path={path}
-            naming={!!target.naming}
-            onRename={p.onRename}
-            onDone={() => view.current?.focus()}
-          />
-        )}
-        <div ref={host} className="editor" />
-        {links.length > 0 && (
-          <section className="backlinks">
-            <h2>Linked from</h2>
-            <ul>
-              {links.map((l, i) => (
-                <li key={i}>
-                  <button onClick={() => p.onOpen({ path: l.path, offset: l.offset })}>
-                    <strong>{titleOf(l.path)}</strong>
-                    <span>{l.text.replace(/!?\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2')}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </article>
+    <div className="page">
+      <div className="note" ref={scroller}>
+        <article
+          onMouseDown={(e) => {
+            // Clicking the empty space around the text puts the cursor in it.
+            if (e.target !== e.currentTarget || !view.current) return
+            e.preventDefault()
+            view.current.dispatch({ selection: { anchor: view.current.state.doc.length } })
+            view.current.focus()
+          }}
+        >
+          {day ? (
+            <DayTitle day={day} onDay={p.onDay} />
+          ) : (
+            <Title
+              key={path}
+              path={path}
+              naming={!!target.naming}
+              onRename={p.onRename}
+              onDone={() => view.current?.focus()}
+            />
+          )}
+          <div ref={host} className="editor" />
+          {links.length > 0 && (
+            <section className="backlinks">
+              <h2>Linked from</h2>
+              <ul>
+                {links.map((l, i) => (
+                  <li key={i}>
+                    <button onClick={() => p.onOpen({ path: l.path, offset: l.offset })}>
+                      <strong>{titleOf(l.path)}</strong>
+                      <span>{l.text.replace(/!?\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2')}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </article>
+      </div>
+      {p.outline && <Outline view={shown} scroller={scroller} watchers={watchers.current} onClose={p.onOutline} />}
     </div>
   )
 }

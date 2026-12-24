@@ -41,7 +41,7 @@ const touches = (s: EditorState, from: number, to: number) =>
   s.field(focused) && s.selection.ranges.some((r) => r.from <= to && r.to >= from)
 
 /** Length of a leading ---properties--- block, or 0. */
-function frontmatterEnd(s: EditorState): number {
+export function frontmatterEnd(s: EditorState): number {
   if (s.doc.line(1).text !== '---') return 0
   for (let i = 2; i <= Math.min(s.doc.lines, 200); i++) {
     const l = s.doc.line(i)

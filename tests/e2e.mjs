@@ -433,6 +433,174 @@ async function marking() {
   await d.close()
 }
 
+const LONG = `---
+tags: garden
+---
+Before any heading.
+
+# Spring
+
+Spring text.
+
+## Sowing **beans** and [[Marked|peas]]
+
+Sow them.
+
+- pots
+    - small
+        - tiny
+    - large
+- trays
+
+## Planting
+
+| a | b |
+|---|---|
+| 1 | 2 |
+
+# Summer
+
+\`\`\`sh
+# not a heading
+\`\`\`
+
+> # Nor this
+
+${'A long summer paragraph.\n\n'.repeat(40)}### Watering
+
+Every day.
+
+# Autumn
+
+The last line.`
+
+async function folding() {
+  const d = await launch('folding')
+  const { page } = d
+  await create(d)
+  await call(page, 'createNote', 'Long.md', LONG)
+  await call(page, 'createNote', 'Other.md', 'Nothing to list')
+  await page.waitForTimeout(150)
+  await openNote(page, 'Long')
+  const line = (t) => page.locator('.cm-line', { hasText: t })
+  const shown = () => page.innerText('.cm-content')
+  const arrow = (t) => line(t).first().locator('.cm-fold button')
+  const current = () => page.locator('.outline [aria-current]').innerText()
+
+  // The outline follows the cursor, the scrolling and what's typed.
+  await page.keyboard.press('Control+Shift+O')
+  await page.waitForSelector('.outline > button')
+  const listed = () => page.locator('.outline > button').allInnerTexts()
+  const TITLES = ['Spring', 'Sowing beans and peas', 'Planting', 'Summer', 'Watering', 'Autumn']
+  assert.deepEqual(await listed(), TITLES)
+  await page.click('.outline >> text="Planting"')
+  await until('at Planting', async () => (await current()) === 'Planting')
+  await until('ready to edit it', async () => (await shown()).includes('## Planting'))
+  await shot(page, 'outline')
+  await page.locator('.note').evaluate((e) => e.scrollTo(0, 1200))
+  await until('scrolled to Summer', async () => (await current()) === 'Summer')
+  await page.click('.outline >> text="Autumn"')
+  await until('at Autumn', async () => (await current()) === 'Autumn')
+  await page.keyboard.press('End')
+  await page.keyboard.type(' days')
+  await until('a renamed heading', async () => (await listed()).at(-1) === 'Autumn days')
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Backspace')
+
+  // Folding with the arrows. The note itself doesn't change.
+  await page.waitForTimeout(100)
+  await page.locator('.note').evaluate((e) => e.scrollTo(0, 0))
+  await line('Sow them').click()
+  await arrow('Sowing').click()
+  await until('folded', async () => !(await shown()).includes('Sow them'))
+  assert((await shown()).includes('Planting'))
+  await arrow('Spring').click()
+  await until('folded around it', async () => !(await shown()).includes('Planting'))
+  await arrow('Spring').click()
+  await until('opened', async () => (await shown()).includes('Planting'))
+  assert(!(await shown()).includes('Sow them'), 'one folded inside stays folded')
+  await page.click('.cm-folded')
+  await until('opened by its dots', async () => (await shown()).includes('Sow them'))
+  await arrow('pots').click()
+  await until('list folded', async () => !(await shown()).includes('small'))
+  assert((await shown()).includes('trays'))
+  // A section that ends in a table.
+  await arrow('Planting').click()
+  await until('table folded', async () => (await page.locator('.cm-table').count()) === 0)
+  await line('Spring text').hover()
+  await shot(page, 'folded')
+  assert.equal(await editorText(page), LONG)
+
+  // What's folded is remembered, also under a new name.
+  await openNote(page, 'Other')
+  await page.waitForSelector('.outline p')
+  await openNote(page, 'Long')
+  await until('still folded', async () => (await page.locator('.cm-folded').count()) === 2)
+  await page.fill('.title textarea', 'Longer')
+  await page.keyboard.press('Enter')
+  await until('renamed', async () => (await page.locator('.where').innerText()) === 'Longer.md')
+  await openNote(page, 'Other')
+  await openNote(page, 'Longer')
+  await until('still folded once renamed', async () => (await page.locator('.cm-folded').count()) === 2)
+
+  // Going to something folded opens it.
+  await arrow('Spring').click()
+  await page.click('.outline >> text="Planting"')
+  await until('found', async () => (await shown()).includes('Planting'))
+
+  // The keyboard: this section, everything, and writing under a folded heading.
+  await page.keyboard.press('Control+Alt+]')
+  await until('all open', async () => (await page.locator('.cm-folded').count()) === 0)
+  await page.keyboard.press('Control+Shift+{')
+  await until('this one folded', async () => (await page.locator('.cm-folded').count()) === 1)
+  await page.keyboard.press('Control+Shift+{')
+  await until('then the one around it', async () => !(await shown()).includes('Planting'))
+  await page.keyboard.press('Control+Shift+}')
+  await until('and open again', async () => (await shown()).includes('Planting'))
+  await page.keyboard.press('Control+Alt+[')
+  await until('all folded', async () => !/Spring text|Every day|last line|Planting/.test(await shown()))
+  await shot(page, 'folded-all')
+  assert.equal(await editorText(page), LONG)
+  await page.click('.outline >> text="Autumn"')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Leaves')
+  await until('open to write in', async () => (await shown()).includes('The last line'))
+  assert.equal(await editorText(page), LONG.replace('# Autumn', '# Autumn\nLeaves'))
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+z')
+
+  // Searching in the note finds folded text too.
+  await page.keyboard.press('Control+Alt+[')
+  await page.keyboard.press('Control+f')
+  await page.keyboard.type('Every day')
+  await page.keyboard.press('Enter')
+  await until('found inside a fold', async () => (await shown()).includes('Every day'))
+  await page.keyboard.press('Escape')
+
+  // Locking and unlocking keeps the panel and the folds.
+  await until('something still folded', async () => (await page.locator('.cm-folded').count()) > 0)
+  const saved = await page.locator('.cm-folded').count()
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await call(page, 'setSettings', { theme: 'dark' })
+  await page.locator('.note').evaluate((e) => e.scrollTo(0, 0))
+  await page.waitForTimeout(200)
+  await shot(page, 'outline-dark')
+  await openNote(page, 'Other')
+  await until('folds saved', async () => {
+    const w = await call(page, 'getWorkspace')
+    return w.outline === true && w.folds['Longer.md']?.length >= saved && !w.folds['Long.md']
+  })
+
+  // A huge note is listed to its end.
+  await call(page, 'createNote', 'Huge.md', `${'# H\n\nSome *text* here.\n\n'.repeat(12_000)}# Very last`)
+  await openNote(page, 'Huge')
+  await until(
+    'the end of a huge note',
+    async () => (await page.locator('.outline > button').last().innerText()) === 'Very last',
+  )
+  assert.deepEqual(d.errors, [])
+  await d.close()
+}
+
 async function secrecy() {
   const d = await launch('secrecy')
   const { page } = d
@@ -971,7 +1139,15 @@ async function organizing() {
   await d.close()
 }
 
-const all = { editing, marking, organizing, secrecy, exporting, ...(process.env.S3_ENDPOINT ? { syncing } : {}) }
+const all = {
+  editing,
+  marking,
+  folding,
+  organizing,
+  secrecy,
+  exporting,
+  ...(process.env.S3_ENDPOINT ? { syncing } : {}),
+}
 if (!process.env.S3_ENDPOINT) console.log('Skipping sync: S3_ENDPOINT isn’t set.')
 const only = process.env.ONLY?.split(',')
 const results = await Promise.all(

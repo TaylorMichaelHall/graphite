@@ -79,11 +79,22 @@ export function Shell({ app }: { app: AppState }) {
 
   // ---- workspace: where you were, kept in the vault so it follows you
 
+  /** What's folded in each note, as things are now in the open one. */
+  const withFolds = (saved: Workspace['folds']) => {
+    const path = now.current.target?.path
+    if (!path || !note.current) return saved
+    const { [path]: _, ...rest } = saved
+    const mine = note.current.folds()
+    return mine.length ? { ...rest, [path]: mine } : rest
+  }
+
   const saveWorkspace = useCallback(async () => {
     const { ws, target } = now.current
     if (!ws) return
     const at = note.current?.position()
-    const next = { ...ws, lastFile: target?.path ?? null, cursor: at?.cursor ?? 0, scroll: at?.scroll ?? 0 }
+    const exists = new Set(files.current.list.map((f) => f.path))
+    const folds = Object.fromEntries(Object.entries(withFolds(ws.folds)).filter(([p]) => exists.has(p)))
+    const next = { ...ws, folds, lastFile: target?.path ?? null, cursor: at?.cursor ?? 0, scroll: at?.scroll ?? 0 }
     const json = JSON.stringify(next)
     if (json === savedWs.current) return
     savedWs.current = json
@@ -122,6 +133,7 @@ export function Shell({ app }: { app: AppState }) {
               : s,
       )
     }
+    const folds = how === 'rename' ? null : withFolds(now.current.ws?.folds ?? {})
     setTarget({ ...t, id: cur && (cur.path === t.path || how === 'rename') ? cur.id : ++nextId })
     setWs((w) => {
       const dirs = t.path
@@ -130,6 +142,7 @@ export function Shell({ app }: { app: AppState }) {
         .map((_, i, a) => a.slice(0, i + 1).join('/'))
       return {
         ...w,
+        folds: folds ?? w.folds,
         recent: [t.path, ...w.recent.filter((p) => p !== t.path)].slice(0, 30),
         expanded: [...new Set([...w.expanded, ...dirs])],
       }
@@ -281,7 +294,11 @@ export function Shell({ app }: { app: AppState }) {
     await refresh()
     const fix = (p: string) => map.get(p) ?? p
     setStacks((s) => ({ back: s.back.map(fix), forward: s.forward.map(fix) }))
-    setWs((w) => ({ ...w, recent: w.recent.map(fix) }))
+    setWs((w) => ({
+      ...w,
+      recent: w.recent.map(fix),
+      folds: Object.fromEntries(Object.entries(w.folds).map(([p, k]) => [fix(p), k])),
+    }))
     const cur = now.current.target
     if (cur && map.has(cur.path)) open({ path: map.get(cur.path)! }, 'rename')
   }
@@ -432,6 +449,7 @@ export function Shell({ app }: { app: AppState }) {
     })
   }
   const lock = () => void api.lock().catch(fail)
+  const toggleOutline = () => setWs((w) => ({ ...w, outline: !w.outline }))
   const toggleSidebar = () => setWs((w) => ({ ...w, sidebar: !w.sidebar }))
 
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
@@ -468,6 +486,7 @@ export function Shell({ app }: { app: AppState }) {
       )
     if (document.querySelector('dialog[open]')) return
     if (m && e.shiftKey && k === 'f') return run(() => setOverlay({ kind: 'search', q: '' }))
+    if (m && e.shiftKey && k === 'o') return run(toggleOutline)
     if (e.key === 'F2' && target && !(e.target as HTMLElement).closest('.tree'))
       return run(() => renameDialog(target.path, false))
     if (isMac ? m && k === '[' : e.altKey && e.key === 'ArrowLeft') return run(() => go('back'))
@@ -608,6 +627,9 @@ export function Shell({ app }: { app: AppState }) {
               {info.words.toLocaleString()} word{info.words === 1 ? '' : 's'}
             </span>
           )}
+          {target && isMarkdown(target.path) && (
+            <IconButton icon="outline" label={`Outline (${mod}Shift+O)`} pressed={ws.outline} onClick={toggleOutline} />
+          )}
           {!ws.sidebar && <IconButton icon="lock" label={`Lock the vault (${mod}L)`} onClick={lock} />}
           {/* A day with nothing written has no file yet, so there's nothing to act on. */}
           {info && (
@@ -633,6 +655,9 @@ export function Shell({ app }: { app: AppState }) {
             settings={settings}
             index={index}
             handle={note}
+            folds={ws.folds[target.path] ?? []}
+            outline={ws.outline && isMarkdown(target.path)}
+            onOutline={toggleOutline}
             onOpen={open}
             onLink={followLink}
             onTag={(q) => setOverlay({ kind: 'search', q })}
@@ -662,7 +687,11 @@ export function Shell({ app }: { app: AppState }) {
               run: () => void note.current?.save().then(() => setOverlay({ kind: 'history', path: target.path })),
             },
             ...(isMarkdown(target.path)
-              ? [{ label: 'Export…', run: () => startExport({ kind: 'note', path: target.path }) }]
+              ? [
+                  { label: 'Fold everything', run: () => note.current?.fold(true) },
+                  { label: 'Unfold everything', run: () => note.current?.fold(false) },
+                  { label: 'Export…', run: () => startExport({ kind: 'note', path: target.path }) },
+                ]
               : []),
             { label: 'Move to trash', run: () => void remove([{ path: target.path, folder: false }]) },
           ]}

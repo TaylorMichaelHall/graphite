@@ -24,6 +24,7 @@ import { basename, dirname, isHidden } from '../../shared/paths.ts'
 import { TAG_NAME } from '../../shared/tags.ts'
 import { api } from '../api.ts'
 import { files } from '../files.ts'
+import { folding } from './fold.ts'
 import type { PreviewHost } from './preview.ts'
 import { livePreview, previewHost } from './preview.ts'
 import { codeColours, journalSyntax } from './syntax.ts'
@@ -240,6 +241,7 @@ export function editorSetup(o: SetupOptions): Extension {
     codeColours,
     previewHost.of(o.host),
     livePreview,
+    folding,
     Prec.high(
       keymap.of([
         { key: 'Mod-b', run: toggle('**') },
