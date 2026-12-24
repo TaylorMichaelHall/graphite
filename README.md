@@ -13,7 +13,7 @@ Point it at a bucket and your notes stay in step on every device. There's no Syn
 
 ## Encrypted sync, built in
 
-- **Your own storage.** Enter a bucket and its keys in **Settings → Sync**. It uses the standard S3 API, so Amazon S3, Cloudflare R2, Backblaze B2, MinIO and others should work; so far it's only been tested with SeaweedFS. On another device, enter the same bucket and your vault password.
+- **Your own storage.** Enter a bucket and its keys in **Settings → Sync**. It uses the standard S3 API, and has been used with Backblaze B2 and SeaweedFS. Amazon S3, Cloudflare R2, MinIO and others should work too. On another device, enter the same bucket and your vault password. If the bucket keeps old versions of files, as B2 does by default, set it to keep only the latest so it doesn't grow with every sync.
 - **Encrypted everywhere.** Notes, titles, folders, pictures, settings and even the S3 keys are encrypted on disk, not just in the bucket.
 - **Edit on several devices at once, even offline.** Changes to the same note are merged. Where two devices changed the same words, both versions are kept.
 - **All or nothing.** Other devices see a finished sync or none of it, never half.
