@@ -4,6 +4,8 @@ What changed in each version, for people who use Graphite. The top section becom
 
 ## Unreleased
 
+## 0.2.0 (2026-12-24)
+
 **New**
 
 - **Tabs.** Ctrl+click or middle-click a note, link, day or search result to open it in a new tab. Each tab keeps its place, undo history and folds, and your tabs are there again when you unlock.
