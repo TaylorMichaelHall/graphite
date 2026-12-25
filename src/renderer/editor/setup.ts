@@ -13,13 +13,13 @@ import {
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown'
 import { indentUnit, syntaxTree } from '@codemirror/language'
-import { languages } from '@codemirror/language-data'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import type { Extension, StateCommand } from '@codemirror/state'
 import { EditorSelection, EditorState, Prec } from '@codemirror/state'
 import type { Command } from '@codemirror/view'
 import { drawSelection, dropCursor, EditorView, keymap, placeholder } from '@codemirror/view'
 import { CALLOUT_TYPES } from '../../shared/callouts.ts'
+import { findLanguage } from '../../shared/languages.ts'
 import { headingsIn } from '../../shared/parts.ts'
 import { basename, dirname, isHidden, isMarkdown } from '../../shared/paths.ts'
 import { TAG_NAME } from '../../shared/tags.ts'
@@ -261,7 +261,7 @@ export function editorSetup(o: SetupOptions): Extension {
     EditorState.allowMultipleSelections.of(true),
     indentUnit.of('    '),
     EditorState.tabSize.of(4),
-    markdown({ base: markdownLanguage, codeLanguages: languages, extensions: journalSyntax, addKeymap: false }),
+    markdown({ base: markdownLanguage, codeLanguages: findLanguage, extensions: journalSyntax, addKeymap: false }),
     markdownLanguage.data.of({ closeBrackets: { brackets: ['(', '['] } }),
     closeBrackets(),
     // Before autocompletion, whose own Enter is just as high.

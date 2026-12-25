@@ -1081,6 +1081,9 @@ async function exporting() {
   assert.match(await readFile(path.join(site, 'Sample.html'), 'utf8'), /<img src="attachments\/dot.png"/)
   const one = await readFile(await run('one', 'html', { kind: 'note', path: 'Sample.md' }), 'utf8')
   assert.match(one, /<img src="data:image\/png;base64/)
+  await call(page, 'createNote', 'Code.md', '```py\ndef f(): pass\n```')
+  const code = await readFile(await run('code', 'html', { kind: 'note', path: 'Code.md' }), 'utf8')
+  assert.match(code, /<span class="c-keyword">def<\/span>/)
   for (const [f, magic] of [
     ['pdf', '%PDF-'],
     ['docx', 'PK'],
@@ -1110,7 +1113,7 @@ async function exporting() {
   await until('mismatch noticed', async () => (await page.innerText('.export')).includes('don’t match'))
   await fields.nth(1).fill('archive pass é')
   await page.click('.export button.primary')
-  await until('archive', async () => (await page.innerText('.export')).includes('Exported 2 notes'))
+  await until('archive', async () => (await page.innerText('.export')).includes('Exported 3 notes'))
   await shot(page, 'export-7z')
   await page.click('.export >> text="Done"')
   const archive = path.join(out, 'all.7z')

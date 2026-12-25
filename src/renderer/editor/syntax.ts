@@ -1,6 +1,6 @@
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { tags as t } from '@lezer/highlight'
 import type { DelimiterType, MarkdownConfig } from '@lezer/markdown'
+import { CODE_KINDS } from '../../shared/code.ts'
 import { FOOTNOTE } from '../../shared/footnotes.ts'
 import { TAG_NAME } from '../../shared/tags.ts'
 
@@ -108,13 +108,10 @@ export const journalSyntax: MarkdownConfig = {
 /** Colours for code inside fenced blocks. Markdown itself is styled by the live preview. */
 export const codeColours = syntaxHighlighting(
   HighlightStyle.define([
-    { tag: [t.keyword, t.modifier, t.operatorKeyword, t.controlKeyword], color: 'var(--code-keyword)' },
-    { tag: [t.string, t.special(t.string), t.regexp], color: 'var(--code-string)' },
-    { tag: [t.number, t.bool, t.null, t.atom], color: 'var(--code-number)' },
-    { tag: [t.lineComment, t.blockComment, t.docComment], color: 'var(--lead)', fontStyle: 'italic' },
-    {
-      tag: [t.function(t.variableName), t.function(t.propertyName), t.typeName, t.className, t.tagName],
-      color: 'var(--code-name)',
-    },
+    { tag: CODE_KINDS.keyword, color: 'var(--code-keyword)' },
+    { tag: CODE_KINDS.string, color: 'var(--code-string)' },
+    { tag: CODE_KINDS.number, color: 'var(--code-number)' },
+    { tag: CODE_KINDS.comment, color: 'var(--lead)', fontStyle: 'italic' },
+    { tag: CODE_KINDS.name, color: 'var(--code-name)' },
   ]),
 )

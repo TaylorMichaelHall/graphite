@@ -1,8 +1,8 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { languages } from '@codemirror/language-data'
 import type { Extension } from '@codemirror/state'
 import { EditorState } from '@codemirror/state'
 import { EditorView, WidgetType } from '@codemirror/view'
+import { findLanguage } from '../../shared/languages.ts'
 import { cutPart, embedKey } from '../../shared/parts.ts'
 import { titleOf } from '../../shared/paths.ts'
 import { wantsTab } from '../ui.tsx'
@@ -22,7 +22,7 @@ const inside = (host: PreviewHost): Extension => [
   EditorView.editable.of(false),
   EditorState.tabSize.of(4),
   EditorView.contentAttributes.of({ 'aria-label': 'Embedded note' }),
-  markdown({ base: markdownLanguage, codeLanguages: languages, extensions: journalSyntax, addKeymap: false }),
+  markdown({ base: markdownLanguage, codeLanguages: findLanguage, extensions: journalSyntax, addKeymap: false }),
   codeColours,
   previewHost.of(host),
   livePreview,

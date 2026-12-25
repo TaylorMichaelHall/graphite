@@ -1,3 +1,5 @@
+import { CODE_COLORS } from './code.ts'
+
 /** A theme is seven colors. Everything else on screen is worked out from them. */
 export interface Theme {
   id: string
@@ -131,10 +133,10 @@ export function themeVars(t: Theme, accentOverride = ''): Record<string, string>
     '--shadow': dark
       ? '0 12px 40px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.07)'
       : '0 12px 40px rgb(20 28 36 / 0.22), 0 2px 6px rgb(20 28 36 / 0.12)',
-    '--code-keyword': code(dark ? '#d3a5ee' : '#7a3e9d'),
-    '--code-string': code(dark ? '#8fd0b0' : '#14604a'),
-    '--code-number': code(dark ? '#ecb48a' : '#a04a12'),
-    '--code-name': code(dark ? '#93bfe8' : '#1f5b94'),
+    '--code-keyword': code(CODE_COLORS[dark ? 'dark' : 'light'].keyword),
+    '--code-string': code(CODE_COLORS[dark ? 'dark' : 'light'].string),
+    '--code-number': code(CODE_COLORS[dark ? 'dark' : 'light'].number),
+    '--code-name': code(CODE_COLORS[dark ? 'dark' : 'light'].name),
   }
 }
 

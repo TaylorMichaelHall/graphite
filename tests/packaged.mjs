@@ -7,11 +7,12 @@ import path from 'node:path'
 import { chromium } from 'playwright-core'
 
 const release = path.resolve(import.meta.dirname, '../release')
+const { version } = JSON.parse(await readFile(path.join(release, '../package.json'), 'utf8'))
 const file =
   process.argv[2] ??
   path.join(
     release,
-    (await readdir(release)).find((f) => f.endsWith('.AppImage')),
+    (await readdir(release)).find((f) => f.startsWith(`Graphite-${version}-`) && f.endsWith('.AppImage')),
   )
 const home = await mkdtemp(path.join(tmpdir(), 'graphite-app-'))
 const run = path.join(home, 'run')

@@ -4,6 +4,7 @@ import { parseCallout } from '../shared/callouts.ts'
 import { parseWikiLinks } from '../shared/links.ts'
 import { body, EMBED_LINE } from '../shared/parts.ts'
 import { isImage } from '../shared/paths.ts'
+import type { Highlighter } from './highlight.ts'
 
 export interface Embedded {
   title: string
@@ -22,6 +23,8 @@ export interface RenderEnv {
   image(target: string): string | null
   /** What ![[Note]] shows, or null to make it a link. Without this, it's always a link. */
   embed?(target: string, heading: string, alias: string): Embedded | null
+  /** Colours the code in fenced blocks. */
+  code?: Highlighter
   /** Put before heading ids, to keep them apart when notes share a page. */
   idPrefix?: string
   /** Show the insides of closed callouts, for paper. */
@@ -198,6 +201,15 @@ md.core.ruler.after('inline', 'journal', (state) => {
     }
   })
 })
+const plainFence = md.renderer.rules.fence!
+md.renderer.rules.fence = (ts, i, o, env, self) => {
+  const t = ts[i]!
+  const spans = (env as unknown as RenderEnv).code?.(t.content, t.info)
+  if (!spans) return plainFence(ts, i, o, env, self)
+  const esc = md.utils.escapeHtml
+  const code = spans.map((s) => (s.kind ? `<span class="c-${s.kind}">${esc(s.text)}</span>` : esc(s.text))).join('')
+  return `<pre><code class="language-${esc(t.info.trim().split(/\s/)[0]!)}">${code}</code></pre>\n`
+}
 md.renderer.rules.checkbox = (ts, i) => `<input type="checkbox" disabled${ts[i]!.meta?.checked ? ' checked' : ''}> `
 md.renderer.rules.mark_open = () => '<mark>'
 md.renderer.rules.mark_close = () => '</mark>'

@@ -17,9 +17,10 @@ import {
   TextRun,
   WidthType,
 } from 'docx'
+import { CODE_COLORS } from '../shared/code.ts'
 import { body, embedKey } from '../shared/parts.ts'
 import type { Bundle } from './export.ts'
-import { embedded } from './export.ts'
+import { colors, embedded } from './export.ts'
 import type { Embedded } from './markdown.ts'
 import { md } from './markdown.ts'
 
@@ -38,6 +39,7 @@ const HEADINGS = [
 const MAX_WIDTH = 600
 
 export async function asDocx(b: Bundle, measure: Measure): Promise<Uint8Array> {
+  const code = await colors(b)
   const images = new Map<string, ImageRun>()
   const children: (Paragraph | Table)[] = []
   const footnotes: Record<string, { children: Paragraph[] }> = {}
@@ -60,6 +62,20 @@ export async function asDocx(b: Bundle, measure: Measure): Promise<Uint8Array> {
     images.set(target, run)
     return run
   }
+
+  const codeRuns = (text: string, info: string): TextRun[] =>
+    (code(text, info) ?? [{ text, kind: null }]).flatMap(({ text, kind }) =>
+      text.split('\n').map(
+        (part, k) =>
+          new TextRun({
+            text: part,
+            font: 'Consolas',
+            size: 20,
+            break: k ? 1 : 0,
+            ...(kind && { color: CODE_COLORS.light[kind].slice(1), italics: kind === 'comment' }),
+          }),
+      ),
+    )
 
   const inline = async (tokens: Token[], base: IRunOptions = {}): Promise<ParagraphChild[]> => {
     const out: ParagraphChild[] = []
@@ -172,10 +188,7 @@ export async function asDocx(b: Bundle, measure: Measure): Promise<Uint8Array> {
         children.push(
           new Paragraph({
             shading: { type: ShadingType.CLEAR, fill: 'EEF1F2' },
-            children: t.content
-              .replace(/\n$/, '')
-              .split('\n')
-              .map((line, k) => new TextRun({ text: line, font: 'Consolas', size: 20, break: k ? 1 : 0 })),
+            children: codeRuns(t.content.replace(/\n$/, ''), t.type === 'fence' ? t.info : ''),
           }),
         )
       else if (t.type === 'table_open') {

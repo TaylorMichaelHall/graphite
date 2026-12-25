@@ -20,8 +20,17 @@ const node = {
   metafile: true,
   absWorkingDir: root,
 }
-const [main, , renderer] = await Promise.all([
-  esbuild({ ...node, entryPoints: ['src/main/main.ts'], outfile: 'dist/main.cjs' }),
+/** Leaves the code highlighter out of main.cjs, to be loaded by the first export. */
+const later = {
+  name: 'later',
+  setup: (b) =>
+    b.onResolve({ filter: /\/highlight\.ts$/ }, (a) =>
+      a.kind === 'dynamic-import' ? { path: './highlight.cjs', external: true } : null,
+    ),
+}
+const [main, highlight, , renderer] = await Promise.all([
+  esbuild({ ...node, entryPoints: ['src/main/main.ts'], outfile: 'dist/main.cjs', plugins: [later] }),
+  esbuild({ ...node, entryPoints: ['src/core/highlight.ts'], outfile: 'dist/highlight.cjs' }),
   esbuild({ ...node, entryPoints: ['src/preload/preload.ts'], outfile: 'dist/preload.cjs' }),
   vite({
     root: path.join(root, 'src/renderer'),
@@ -43,5 +52,5 @@ const [main, , renderer] = await Promise.all([
 const modules = [renderer].flat().flatMap((r) => r.output.flatMap((o) => (o.type === 'chunk' ? o.moduleIds : [])))
 await writeFile(
   path.join(out, 'THIRD-PARTY-LICENSES.txt'),
-  await licenses(root, [...Object.keys(main.metafile.inputs), ...modules]),
+  await licenses(root, [main, highlight].flatMap((b) => Object.keys(b.metafile.inputs)).concat(modules)),
 )

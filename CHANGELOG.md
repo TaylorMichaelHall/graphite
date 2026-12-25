@@ -18,6 +18,8 @@ What changed in each version, for people who use Graphite. The top section becom
 **Changed**
 
 - Embedded notes, callouts and footnotes are kept when you export to web pages, PDF or Word.
+- Code blocks keep their colors when you export to web pages, PDF or Word.
+- Code blocks also understand short names such as `py`, `rs` and `golang`, and `text` stays plain.
 - Ctrl+click on a link now opens it in a new tab. A plain click still opens it in the same one.
 
 ## 0.1.3 (2026-12-24)
