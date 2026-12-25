@@ -677,7 +677,7 @@ export function Shell({ app }: { app: AppState }) {
               className={`sync ${sync.state}`}
               title={sync.error ?? (sync.state === 'off' ? 'Set up sync' : 'Sync now')}
               onClick={() =>
-                sync.state === 'off' || sync.state === 'error'
+                sync.state === 'off' || sync.state === 'offline' || sync.state === 'error'
                   ? setOverlay({ kind: 'settings', tab: 'sync' })
                   : void api.syncNow().catch(() => {})
               }

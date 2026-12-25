@@ -49,7 +49,7 @@ export interface OpenOptions {
   now?: () => number
 }
 
-export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] }> {
+export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [paths: string[]] }> {
   readonly folder: Folder
   header: c.VaultHeader
   private keys: c.VaultKeys
@@ -190,7 +190,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
       throw e
     }
     this.emit('change', [...updates.keys()])
-    this.emit('commit')
+    this.emit('commit', [...updates.keys()])
   }
 
   private async putObject(data: Uint8Array): Promise<string> {
@@ -683,7 +683,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [] 
       const h = c.rewrapHeader(this.header, this.keys, next)
       await this.folder.write(HEADER_KEY, JSON.stringify(h, null, 2) + '\n')
       this.header = h
-      this.emit('commit')
+      this.emit('commit', [])
     })
   }
 

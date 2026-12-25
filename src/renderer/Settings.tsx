@@ -370,7 +370,14 @@ function Sync({ sync }: Props) {
             <dt>Status</dt>
             <dd>{describeSync(sync)}</dd>
           </dl>
-          {sync.error && <p className="error">{sync.error}</p>}
+          {sync.error &&
+            (sync.state === 'offline' ? (
+              <p>
+                {sync.error} Graphite keeps trying, and your changes are saved on this computer until it gets through.
+              </p>
+            ) : (
+              <p className="error">{sync.error}</p>
+            ))}
           {devices.length > 0 && (
             <>
               <h3>Devices</h3>
@@ -459,6 +466,7 @@ export function describeSync(s: SyncStatus): string {
   if (s.state === 'off') return 'Not syncing'
   if (s.state === 'syncing') return s.progress ? `Syncing ${s.progress.done} of ${s.progress.total}` : 'Syncing…'
   if (s.state === 'error') return 'Sync problem'
+  if (s.state === 'offline') return 'Can’t connect, retrying'
   if (s.pending) return 'Changes waiting'
   return s.lastSync ? `Synced ${ago(s.lastSync)}` : 'Connecting…'
 }

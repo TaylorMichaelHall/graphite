@@ -148,7 +148,8 @@ export interface DeletedInfo {
 }
 
 export interface SyncStatus {
-  state: 'off' | 'idle' | 'syncing' | 'error'
+  /** Offline is the connection's fault and fixes itself. An error needs someone to look. */
+  state: 'off' | 'idle' | 'syncing' | 'offline' | 'error'
   pending: boolean
   lastSync: number | null
   progress: { done: number; total: number } | null

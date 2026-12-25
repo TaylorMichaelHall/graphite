@@ -80,6 +80,7 @@ async function begin(make: () => Promise<Session>) {
   await closing
   if (current) throw new Error('Lock the open vault first.')
   current = await make()
+  current.inUse = () => !!win?.isFocused() && Date.now() - lastActivity < 300_000
   lastActivity = Date.now()
   applySettings(await current.settings())
 }
@@ -165,6 +166,7 @@ const api: Handlers = {
   },
   lock: () => lock(),
   activity: () => {
+    if (Date.now() - lastActivity > 60_000) current?.wake()
     lastActivity = Date.now()
   },
 
@@ -337,9 +339,7 @@ function createWindow() {
       app.exit(0)
     })()
   })
-  win.on('focus', () => {
-    if (current && current.status().state !== 'off') void current.syncNow().catch(() => {})
-  })
+  win.on('focus', () => current?.wake())
   loadPage()
 }
 

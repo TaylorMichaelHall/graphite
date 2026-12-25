@@ -77,7 +77,8 @@ export function Welcome({ state, reload, onOpen }: { state: AppState; reload: ()
       if (password !== again) return setError('The two passwords don’t match.')
       return void attempt('Creating…', () => api.createVault(folder.trim(), password))
     }
-    return void attempt('Downloading…', () => api.cloneVault(folder.trim(), password, cfg))
+    const off = on('sync', ({ progress: x }) => x && setBusy(`Downloading ${x.done} of ${x.total}…`))
+    void attempt('Downloading…', () => api.cloneVault(folder.trim(), password, cfg)).finally(off)
   }
 
   const passwordField = (label: string, isNew = false) => (

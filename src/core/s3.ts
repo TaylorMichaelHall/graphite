@@ -1,6 +1,19 @@
 import { createHash } from 'node:crypto'
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { AwsClient } from 'aws4fetch'
 import type { S3Config } from '../shared/types.ts'
+
+// Node gives each of a server's addresses a quarter of a second to answer, and
+// then fails with ETIMEDOUT. Weak wifi often needs longer.
+setDefaultAutoSelectFamilyAttemptTimeout(2500)
+
+/** The connection or the server is having trouble. Trying again later should work. */
+export class Unreachable extends Error {}
+
+/** How long to wait before each new try at a request that got no answer. */
+const RETRIES = [1000, 2000, 4000]
+const PATIENCE = 60_000
 
 export interface RemoteItem {
   key: string
@@ -34,6 +47,7 @@ const tag = (xml: string, name: string) => {
 const encode = (s: string) =>
   encodeURIComponent(s).replace(/[!'()*]/g, (ch) => '%' + ch.charCodeAt(0).toString(16).toUpperCase())
 
+const text = (d: Uint8Array) => new TextDecoder().decode(d)
 const cleanTag = (s: string | null) => (s ?? '').replace(/^W\//, '').replace(/"/g, '')
 
 export class S3 implements Remote {
@@ -63,29 +77,58 @@ export class S3 implements Remote {
     })
   }
 
-  private async call(method: string, url: string, body?: Uint8Array): Promise<Response> {
-    const timeout = AbortSignal.timeout(body && body.length > 1e6 ? 300_000 : 60_000)
+  /** One request and its whole answer. Every request here is safe to repeat. */
+  private async send(method: string, url: string, headers: Record<string, string>, body?: Uint8Array) {
+    const stuck = new AbortController()
+    // An upload shows no progress, so allow for 10 kB a second. A download only has to keep moving.
+    const timer = setTimeout(() => stuck.abort(), PATIENCE + (body?.length ?? 0) / 10)
+    try {
+      const res = await this.client.fetch(url, {
+        method,
+        headers,
+        body: body as BodyInit | undefined,
+        signal: this.signal ? AbortSignal.any([stuck.signal, this.signal]) : stuck.signal,
+      })
+      const parts: Uint8Array[] = []
+      if (res.body)
+        for await (const part of res.body as unknown as AsyncIterable<Uint8Array>) {
+          parts.push(part)
+          timer.refresh()
+        }
+      return { status: res.status, ok: res.ok, headers: res.headers, data: new Uint8Array(Buffer.concat(parts)) }
+    } catch (e) {
+      if (this.signal?.aborted) throw new Error('Sync stopped.')
+      const why = stuck.signal.aborted ? 'no answer' : (e as { cause?: { code?: string } }).cause?.code
+      throw Object.assign(new Unreachable(`Can’t reach ${new URL(url).host}${why ? ` (${why})` : ''}.`), {
+        stuck: stuck.signal.aborted,
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private async call(method: string, url: string, body?: Uint8Array) {
     const headers: Record<string, string> = {
       'x-amz-content-sha256': createHash('sha256')
         .update(body ?? '')
         .digest('hex'),
     }
     if (body) headers['content-type'] = 'application/octet-stream'
-    let res: Response
-    try {
-      res = await this.client.fetch(url, {
-        method,
-        headers,
-        body: body as BodyInit | undefined,
-        signal: this.signal ? AbortSignal.any([timeout, this.signal]) : timeout,
-      })
-    } catch (e) {
-      if (this.signal?.aborted) throw new Error('Sync stopped.')
-      const why = (e as { cause?: { code?: string } }).cause?.code
-      throw new Error(`Can’t reach ${new URL(url).host}${why ? ` (${why})` : ''}.`)
+    let res: Awaited<ReturnType<S3['send']>>
+    for (let i = 0; ; i++) {
+      try {
+        res = await this.send(method, url, headers, body)
+        break
+      } catch (e) {
+        // One that got stuck has already waited long enough.
+        if (!(e instanceof Unreachable) || (e as { stuck?: boolean }).stuck || i === RETRIES.length) throw e
+        await sleep(RETRIES[i], undefined, { signal: this.signal }).catch(() => {
+          throw new Error('Sync stopped.')
+        })
+      }
     }
     if (res.ok || (method === 'GET' && res.status === 404)) return res
-    const xml = await res.text().catch(() => '')
+    const xml = text(res.data)
     const code = tag(xml, 'Code')
     const known: Record<string, string> = {
       InvalidAccessKeyId: 'The access key isn’t recognized.',
@@ -94,9 +137,10 @@ export class S3 implements Remote {
       NoSuchBucket: 'That bucket doesn’t exist.',
       RequestTimeTooSkewed: 'This computer’s clock is wrong, so the server refused the request.',
     }
-    throw new Error(
+    const busy = res.status >= 500 || res.status === 429 || res.status === 408
+    throw new (busy ? Unreachable : Error)(
       (code && known[code]) ||
-        `The server answered ${res.status}${code ? ` ${code}` : ''}: ${tag(xml, 'Message') ?? res.statusText}`,
+        `The server answered ${res.status}${code ? ` ${code}` : ''}: ${tag(xml, 'Message') ?? 'no reason given'}`,
     )
   }
 
@@ -111,7 +155,7 @@ export class S3 implements Remote {
       const q: string[] = ['list-type=2', `prefix=${encode(this.prefix + prefix)}`]
       if (token) q.unshift(`continuation-token=${encode(token)}`)
       const res = await this.call('GET', `${this.base}?${q.join('&')}`)
-      const xml = await res.text()
+      const xml = text(res.data)
       if (res.status === 404 || !xml.includes('<ListBucketResult'))
         throw new Error(
           tag(xml, 'Code') === 'NoSuchBucket' || res.status === 404
@@ -135,21 +179,20 @@ export class S3 implements Remote {
   async get(key: string) {
     const res = await this.call('GET', this.url(key))
     if (res.status === 404) {
-      const xml = await res.text()
+      const xml = text(res.data)
       if (tag(xml, 'Code') === 'NoSuchBucket') throw new Error('That bucket doesn’t exist.')
       return null
     }
-    return { data: new Uint8Array(await res.arrayBuffer()), etag: cleanTag(res.headers.get('etag')) }
+    return { data: res.data, etag: cleanTag(res.headers.get('etag')) }
   }
 
   async put(key: string, data: Uint8Array) {
     const res = await this.call('PUT', this.url(key), data)
-    await res.arrayBuffer()
     return { etag: cleanTag(res.headers.get('etag')) }
   }
 
   async delete(key: string) {
-    await (await this.call('DELETE', this.url(key))).arrayBuffer()
+    await this.call('DELETE', this.url(key))
   }
 }
 

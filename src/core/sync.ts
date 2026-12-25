@@ -1,11 +1,16 @@
 import { EventEmitter } from 'node:events'
 import type { DeviceInfo, SyncStatus } from '../shared/types.ts'
+import { WORKSPACE_PATH } from '../shared/types.ts'
 import { parseHeader } from './crypto.ts'
 import type { Remote } from './s3.ts'
+import { Unreachable } from './s3.ts'
 import { deviceKey, deviceOfKey, HEADER_KEY, objectKey, objectOfKey } from './store.ts'
 import { Vault } from './vault.ts'
 
 const HEADER_EVERY = 10
+/** Changes go up this long after the last one, but during steady writing at least this often. */
+const SETTLE = 10_000
+const AT_LEAST = 60_000
 
 export class IdentityClash extends Error {
   constructor() {
@@ -16,7 +21,10 @@ export class IdentityClash extends Error {
 }
 
 export interface SyncerOptions {
-  pollMs?: number
+  /** Time between looks for other devices' changes. 0 turns off everything automatic. */
+  pollMs?: number | (() => number)
+  /** How long the connection may be down before the status mentions it. */
+  quietMs?: number
   /** Called after our manifest reaches the bucket. */
   onPushed?: (rev: number) => void
   /** Called when another copy turns out to be using our identity. */
@@ -41,9 +49,12 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
   private pushedHeader = ''
   private passes = 0
   private failures = 0
+  private offlineSince: number | null = null
   private timer: NodeJS.Timeout | null = null
   private running: Promise<void> | null = null
   private again = false
+  /** When the oldest change that's waiting was made. */
+  private changedAt: number | null = null
   private stopped = false
 
   constructor(
@@ -55,13 +66,21 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
     vault.on('commit', this.onCommit)
   }
 
-  private onCommit = () => {
+  private onCommit = (paths: string[]) => {
+    // Which note is open isn't worth a trip of its own. It goes along with the next one.
+    if (paths.length && paths.every((p) => p === WORKSPACE_PATH)) return
     this.set({ pending: true })
-    if (!this.running) this.schedule(this.failures ? this.backoff() : 3000)
-    else this.again = true
+    this.changedAt ??= Date.now()
+    // After a failure the next try is already set. Putting it off with every save could mean never.
+    if (!this.running && !this.failures) this.schedule(this.settle())
   }
 
-  private backoff = () => Math.min(15_000 * 2 ** (this.failures - 1), 300_000)
+  private settle = () => Math.max(0, Math.min(SETTLE, this.changedAt! + AT_LEAST - Date.now()))
+
+  private backoff = () =>
+    this.offlineSince
+      ? Math.min(5000 * 2 ** (this.failures - 1), 60_000)
+      : Math.min(15_000 * 2 ** (this.failures - 1), 300_000)
 
   start() {
     this.schedule(0)
@@ -85,8 +104,17 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
     this.emit('status', this.status)
   }
 
-  /** Runs a full sync, or joins the one in progress. */
-  sync(): Promise<void> {
+  /** Whether this device has anything the bucket doesn't, even just which note is open. */
+  unsent = () => this.vault.revision() !== this.pushedRev || this.pushedHeader !== this.vault.header.mac
+
+  /** Looks for changes when someone comes back to the app, unless that was only just done. */
+  wake() {
+    if (this.running || Date.now() - (this.status.lastSync ?? 0) < 30_000) return
+    void this.sync().catch(() => {})
+  }
+
+  /** Runs a full sync, or joins the one in progress. `asked` is for when someone is watching for the result. */
+  sync(asked = false): Promise<void> {
     if (this.stopped) return Promise.resolve()
     if (this.running) {
       this.again = true
@@ -94,16 +122,20 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
     }
     if (this.timer) clearTimeout(this.timer)
     this.running = (async () => {
-      this.set({ state: 'syncing' })
+      // Looking for changes isn't news, nor is trying again after a failure.
+      if (asked || (!this.failures && (this.status.pending || !this.status.lastSync))) this.set({ state: 'syncing' })
       try {
         do {
           this.again = false
           await this.pass()
         } while (this.again && !this.stopped)
         this.failures = 0
+        this.offlineSince = null
+        // Something written during the sync starts a new wait.
+        this.changedAt = this.changedAt !== null && this.unsent() ? Date.now() : null
         this.set({
           state: 'idle',
-          pending: this.vault.revision() !== this.pushedRev,
+          pending: this.changedAt !== null,
           lastSync: Date.now(),
           error: null,
           progress: null,
@@ -111,11 +143,20 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
       } catch (e) {
         this.failures++
         if (e instanceof IdentityClash) this.opts.onClash?.()
-        this.set({ state: 'error', error: (e as Error).message, progress: null })
+        if (e instanceof Unreachable) {
+          this.offlineSince ??= Date.now()
+          const tell = asked || Date.now() - this.offlineSince >= (this.opts.quietMs ?? 60_000)
+          this.set({ state: tell ? 'offline' : 'idle', error: tell ? e.message : null, progress: null })
+        } else {
+          this.offlineSince = null
+          this.set({ state: 'error', error: (e as Error).message, progress: null })
+        }
         throw e
       } finally {
         this.running = null
-        this.schedule(this.failures ? this.backoff() : (this.opts.pollMs ?? 60_000))
+        const { pollMs = 60_000 } = this.opts
+        const poll = typeof pollMs === 'function' ? pollMs() : pollMs
+        this.schedule(this.failures ? this.backoff() : this.changedAt !== null ? this.settle() : poll)
       }
     })()
     return this.running
@@ -200,7 +241,7 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
     }
 
     if (sawAll && !problems.length) await this.collect(new Set([...refs, ...snap.refs]))
-    if (problems.length) throw problems[0]!
+    if (problems.length) throw problems.find((e) => !(e instanceof Unreachable)) ?? problems[0]!
   }
 
   private async syncHeader() {
@@ -261,10 +302,19 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
         if (this.stopped) throw new Error('Sync stopped.')
         await fn(ids[next++]!)
         done++
-        if (show && done % 10 === 0) this.set({ progress: { done, total: ids.length } })
+        if (show && done % 10 === 0) this.set({ state: 'syncing', progress: { done, total: ids.length } })
       }
     }
-    await Promise.all(Array.from({ length: Math.min(8, ids.length) }, worker))
+    const all = await Promise.allSettled(
+      Array.from({ length: Math.min(8, ids.length) }, () =>
+        worker().catch((e) => {
+          next = ids.length // The others stop too.
+          throw e
+        }),
+      ),
+    )
+    const failed = all.find((x) => x.status === 'rejected')
+    if (failed) throw failed.reason
     if (show) this.set({ progress: null })
   }
 

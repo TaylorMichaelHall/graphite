@@ -4,8 +4,8 @@ import { hostname } from 'node:os'
 import path from 'node:path'
 import * as crypto from '../core/crypto.ts'
 import * as obsidian from '../core/obsidian.ts'
-import { S3, testRemote } from '../core/s3.ts'
-import { HEADER_KEY, isVault, writeAtomic } from '../core/store.ts'
+import { S3, testRemote, Unreachable } from '../core/s3.ts'
+import { deviceKey, HEADER_KEY, isVault, writeAtomic } from '../core/store.ts'
 import { Syncer } from '../core/sync.ts'
 import { Vault } from '../core/vault.ts'
 import type { Events } from '../shared/api.ts'
@@ -25,6 +25,8 @@ export class Session {
   private syncer: Syncer | null = null
   private abort: AbortController | null = null
   private syncKey = ''
+  /** Whether someone is using the app. With nobody there, it looks for changes less often. */
+  inUse = () => true
 
   private constructor(
     readonly vault: Vault,
@@ -82,10 +84,23 @@ export class Session {
     try {
       await writeAtomic(path.join(dir, HEADER_KEY), header.data)
       s = await Session.open(dir, password, config, send)
-      await s.useSync(cfg, true)
+      await s.useSync(cfg)
+      // What's downloaded is kept, so each try carries on from the last. If the
+      // connection stays bad, open anyway: the rest arrives once it's back.
+      for (let i = 1; i <= 5; i++) {
+        try {
+          await s.syncNow(false)
+          break
+        } catch (e) {
+          if (!(e instanceof Unreachable)) throw e
+          if (i < 5) await new Promise((r) => setTimeout(r, 2000))
+        }
+      }
       return s
     } catch (e) {
       await s?.close(false)
+      // It may have introduced itself to the others already.
+      if (s) await remote.delete(deviceKey(s.entry.deviceId)).catch(() => {})
       config.remove(dir)
       await config.save()
       // The folder was empty, so everything in these places is ours.
@@ -95,7 +110,7 @@ export class Session {
   }
 
   async close(finalSync: boolean) {
-    if (finalSync && this.syncer?.status.pending) {
+    if (finalSync && this.syncer?.unsent()) {
       await Promise.race([this.syncer.sync().catch(() => {}), new Promise((r) => setTimeout(r, 6000))])
     }
     await this.stopSync()
@@ -162,6 +177,7 @@ export class Session {
     let syncer: Syncer
     try {
       syncer = new Syncer(this.vault, new S3(cfg, abort.signal), {
+        pollMs: () => (this.inUse() ? 60_000 : 300_000),
         onPushed: (rev) => {
           this.entry.pushedRev = rev
           void this.config.save()
@@ -191,12 +207,14 @@ export class Session {
 
   status = (): SyncStatus => this.syncer?.status ?? OFF
 
-  async syncNow() {
+  wake = () => this.syncer?.wake()
+
+  async syncNow(asked = true) {
     if (!this.syncer) throw new Error('Set up sync first.')
-    await this.syncer.sync()
+    await this.syncer.sync(asked)
   }
 
-  async useSync(cfg: S3Config, wait = false) {
+  async useSync(cfg: S3Config) {
     const clean = Object.fromEntries(Object.entries(cfg).map(([k, v]) => [k, String(v).trim()])) as unknown as S3Config
     const remote = new S3(clean)
     await testRemote(remote)
@@ -207,7 +225,6 @@ export class Session {
       )
     await this.vault.write(SYNC_PATH, JSON.stringify({ ...clean, enabled: true }, null, 2))
     await this.startSync()
-    if (wait) await this.syncNow()
   }
 
   async stopUsingSync() {
