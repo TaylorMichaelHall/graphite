@@ -5,6 +5,7 @@ import { parseHeader } from './crypto.ts'
 import type { Remote } from './s3.ts'
 import { Unreachable } from './s3.ts'
 import { deviceKey, deviceOfKey, HEADER_KEY, objectKey, objectOfKey } from './store.ts'
+import type { Manifest } from './vault.ts'
 import { Vault } from './vault.ts'
 
 const HEADER_EVERY = 10
@@ -44,6 +45,8 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
   private etags = new Map<string, string>()
   private devices = new Map<string, DeviceInfo>()
   private sent = new Set<string>()
+  /** Each device's index that has been merged, after which only the changes since need a look. */
+  private merged = new Map<string, string | null>()
   private remoteHas: Set<string> | null = null
   private pushedRev = -1
   private pushedHeader = ''
@@ -173,12 +176,17 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
       const id = deviceOfKey(it.key)
       return id ? [{ ...it, id }] : []
     })
-    for (const id of this.devices.keys()) if (!listing.some((l) => l.id === id)) this.devices.delete(id)
+    for (const id of this.devices.keys()) if (!listing.some((l) => l.id === id)) this.drop(id)
+    await this.vault.keepPeers(listing.map((l) => l.id))
 
     const refs = new Set<string>()
     let sawAll = first
     for (const item of listing) {
-      if (item.etag && this.etags.get(item.id) === item.etag) continue
+      if (item.etag && this.etags.get(item.id) === item.etag) {
+        // Read by an earlier try that failed, so what it uses isn't in `refs`.
+        sawAll = false
+        continue
+      }
       const got = await this.remote.get(item.key)
       if (!got) {
         sawAll = false
@@ -192,18 +200,28 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
           updated: m.updated,
           self: item.id === this.vault.deviceId,
         })
-        for (const id of Vault.refs(m.files)) refs.add(id)
-        if (item.id === this.vault.deviceId) {
+        const own = item.id === this.vault.deviceId
+        if (own) {
           if (first ? m.rev > this.vault.revision() : !this.sent.has(`${m.rev}/${m.updated}`)) throw new IdentityClash()
           if (first && m.rev === this.vault.revision()) this.pushedRev = m.rev
-        } else {
-          const complete = await this.fetchObjects(await this.vault.missing(m), problems)
-          await this.vault.merge(m)
+        }
+        // On the first pass everything is read, to know what's in use.
+        const full = first || (!own && this.merged.get(item.id) !== m.index) ? await this.withIndex(m, problems) : m
+        if (!full) {
+          sawAll = false
+          continue
+        }
+        for (const id of Vault.refs(full.files, full.index)) refs.add(id)
+        if (!own) {
+          const complete = await this.fetchObjects(await this.vault.missing(full), problems)
+          await this.vault.merge(full)
           // Something may have been erased here just as the other device needed it again.
-          if (!complete || (await this.vault.missing(m)).length) {
+          if (!complete || (await this.vault.missing(full)).length) {
             sawAll = false
             continue
           }
+          this.merged.set(item.id, m.index)
+          await this.vault.keepIndex(item.id, m.index)
         }
         this.etags.set(item.id, item.etag)
       } catch (e) {
@@ -224,6 +242,8 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
 
     const snap = await this.vault.snapshot()
     await this.pushObjects([...snap.refs].filter((id) => !this.remoteHas!.has(id)))
+    // Without its index, our manifest would be no use to anyone.
+    if (snap.index && !this.remoteHas.has(snap.index)) throw new Error('This device’s list of files is missing.')
     if (snap.rev !== this.pushedRev || !listing.some((l) => l.id === this.vault.deviceId)) {
       // Everything the manifest mentions is already in the bucket by now.
       const { updated } = await this.vault.decodeManifest(this.vault.deviceId, snap.manifest)
@@ -262,6 +282,18 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
     const { header } = this.vault
     await this.remote.put(HEADER_KEY, new TextEncoder().encode(JSON.stringify(header, null, 2) + '\n'))
     this.pushedHeader = header.mac
+  }
+
+  /** A manifest with everything its index lists, downloading the index if it isn't here yet. */
+  private async withIndex(m: Manifest, problems: Error[]): Promise<Manifest | null> {
+    if (!m.index) return m
+    // If the copy here is damaged, a new download replaces it.
+    const here = await this.vault.withIndex(m).catch(() => null)
+    if (here) return here
+    const before = problems.length
+    if (await this.fetchObjects([m.index], problems)) return this.vault.withIndex(m)
+    if (problems.length === before) problems.push(new Error(`The list of files from “${m.name}” is missing.`))
+    return null
   }
 
   private async fetchObjects(ids: string[], problems: Error[]): Promise<boolean> {
@@ -336,7 +368,12 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
     if (id === this.vault.deviceId) throw new Error('You can’t remove the device you’re using.')
     await this.sync()
     await this.remote.delete(deviceKey(id))
+    this.drop(id)
+  }
+
+  private drop(id: string) {
     this.devices.delete(id)
     this.etags.delete(id)
+    this.merged.delete(id)
   }
 }

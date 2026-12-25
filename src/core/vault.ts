@@ -30,23 +30,33 @@ const unzip = promisify(gunzip)
 const utf8 = new TextEncoder()
 const text = new TextDecoder('utf-8')
 const DAY = 86_400_000
+/** How big a device file may get, in bytes, before what it lists moves to a new index. */
+const CHANGES_LIMIT = 32 * 1024
+/** Bigger files are only compressed if their first part shrinks, since pictures don't. */
+const SAMPLE = 64 * 1024
 
-/** Everything one device knows about the vault. Each device only ever writes its own. */
+/** What one device knows about the vault. Each device only ever writes its own. */
 export interface Manifest {
-  version: 1
+  version: 1 | 2
   device: string
   name: string
   rev: number
   updated: number
+  /** Object holding the device's index: its whole list of files, as it was at some point. Null if `files` is everything. */
+  index: string | null
+  /** Every entry that changed since the index was written. */
   files: Map<string, Entry>
-  /** Remote objects nothing refers to, and when that was first noticed. */
-  gc: Record<string, number>
+  /** Remote objects nothing refers to, and when that was first noticed. Kept on this device only. */
+  gc?: Record<string, number>
+  /** The index each other device used last, so it isn't downloaded again. Kept on this device only. */
+  peers?: Record<string, string>
 }
 
 export interface OpenOptions {
   deviceId: string
   deviceName: string
   now?: () => number
+  changesLimit?: number
 }
 
 export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [paths: string[]] }> {
@@ -57,6 +67,11 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
   private rev = 0
   private updated = 0
   private gc: Record<string, number> = {}
+  private peers: Record<string, string> = {}
+  private index: string | null = null
+  /** Paths whose entries may differ from the index. */
+  private changed = new Set<string>()
+  private changesLimit: number
   /** Decrypted notes, in memory only, keyed by object. */
   private texts = new Map<string, string>()
   private queue: Promise<unknown> = Promise.resolve()
@@ -73,6 +88,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     this.deviceId = o.deviceId
     this.deviceName = o.deviceName
     this.now = o.now ?? Date.now
+    this.changesLimit = o.changesLimit ?? CHANGES_LIMIT
   }
 
   static async create(root: string, password: string, o: OpenOptions, cost?: typeof c.DEFAULT_KDF): Promise<Vault> {
@@ -106,14 +122,25 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     const manifests: Manifest[] = []
     for (const f of await this.folder.list('devices')) {
       const id = deviceOfKey(f.key)
-      if (id) manifests.push(await this.decodeManifest(id, await this.folder.read(f.key)))
+      if (!id) continue
+      const m = await this.decodeManifest(id, await this.folder.read(f.key))
+      if (id === this.deviceId) this.changed = new Set(m.files.keys())
+      manifests.push(
+        await this.withIndex(m).catch((e: NodeJS.ErrnoException) => {
+          throw e.code === 'ENOENT'
+            ? new Error('This vault’s list of files is missing. Restore the folder from a backup or from S3.')
+            : e
+        }),
+      )
     }
     const own = manifests.find((m) => m.device === this.deviceId)
     if (own) {
       this.files = own.files
+      this.index = own.index
       this.rev = own.rev
       this.updated = own.updated
-      this.gc = own.gc
+      this.gc = own.gc ?? {}
+      this.peers = own.peers ?? {}
     }
     await this.collectLocal(manifests)
     // Manifests from other devices show up when a vault folder is copied between computers.
@@ -149,28 +176,54 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
 
   // ---- encrypted storage
 
-  private async encodeManifest(): Promise<Uint8Array> {
+  /** The device file. `local` holds what only this device needs, and stays out of the bucket. */
+  private async encodeManifest(
+    index: string | null,
+    paths: Iterable<string>,
+    local: Pick<Manifest, 'gc' | 'peers'> = {},
+  ): Promise<Uint8Array> {
     const json = JSON.stringify({
-      version: 1,
+      version: 2,
       device: this.deviceId,
       name: this.deviceName,
       rev: this.rev,
       updated: this.updated,
-      files: [...this.files],
-      gc: this.gc,
+      index,
+      files: [...paths].flatMap((p) => (this.files.has(p) ? [[p, this.files.get(p)]] : [])),
+      ...local,
     })
     return c.seal(c.KIND_DEVICE, this.deviceId, await zip(json), this.keys)
   }
 
   async decodeManifest(device: string, box: Uint8Array): Promise<Manifest> {
     const json = JSON.parse(text.decode(await unzip(c.open(c.KIND_DEVICE, device, box, this.keys))))
-    if (json.version !== 1)
+    if (json.version !== 1 && json.version !== 2)
       throw new Error('Another device uses a newer version of Graphite. Update Graphite on this one.')
-    return { ...json, files: new Map(json.files) }
+    return { ...json, index: json.index ?? null, files: new Map(json.files) }
   }
 
+  /** Fills in what a manifest leaves to its index, which has to be in the folder already. */
+  async withIndex(m: Manifest): Promise<Manifest> {
+    if (!m.index) return m
+    const { files } = JSON.parse(text.decode(await this.getObject(m.index)))
+    return { ...m, files: new Map([...files, ...m.files]) }
+  }
+
+  /**
+   * Writes the device file. Once it lists too many changes, they all go into a
+   * new index first. The old index stays until the vault is next opened, since
+   * a sync may still be uploading it.
+   */
   private async persist() {
-    await this.folder.write(deviceKey(this.deviceId), await this.encodeManifest())
+    let { index, changed } = this
+    if ((await this.encodeManifest(index, changed)).length > this.changesLimit) {
+      index = await this.putObject(utf8.encode(JSON.stringify({ files: [...this.files] })))
+      changed = new Set()
+    }
+    const local = { gc: this.gc, peers: this.peers }
+    await this.folder.write(deviceKey(this.deviceId), await this.encodeManifest(index, changed, local))
+    this.index = index
+    this.changed = changed
   }
 
   /** Saves the manifest. Until this finishes, the previous state is what's on disk. */
@@ -178,7 +231,10 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     if (!updates.size) return
     const before = new Map([...updates.keys()].map((p) => [p, this.files.get(p)]))
     const { rev, updated } = this
-    for (const [p, e] of updates) this.files.set(p, e)
+    for (const [p, e] of updates) {
+      this.files.set(p, e)
+      this.changed.add(p)
+    }
     this.rev++
     this.updated = this.now()
     try {
@@ -195,13 +251,24 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
 
   private async putObject(data: Uint8Array): Promise<string> {
     const id = c.objectId(data, this.keys)
-    if (!(await this.folder.has(objectKey(id))))
-      await this.folder.write(objectKey(id), c.seal(c.KIND_OBJECT, id, data, this.keys))
+    if (await this.folder.has(objectKey(id))) return id
+    const small = async (d: Uint8Array) => {
+      const z = await zip(d)
+      return z.length < d.length ? z : null
+    }
+    const packed = data.length <= SAMPLE || (await small(data.subarray(0, SAMPLE))) ? await small(data) : null
+    const box = packed ? c.seal(c.KIND_PACKED, id, packed, this.keys) : c.seal(c.KIND_OBJECT, id, data, this.keys)
+    await this.folder.write(objectKey(id), box)
     return id
   }
 
+  private async openObject(id: string, box: Uint8Array): Promise<Uint8Array> {
+    if (box[4] !== c.KIND_PACKED) return c.open(c.KIND_OBJECT, id, box, this.keys)
+    return unzip(c.open(c.KIND_PACKED, id, box, this.keys))
+  }
+
   private async getObject(id: string): Promise<Uint8Array> {
-    return c.open(c.KIND_OBJECT, id, await this.folder.read(objectKey(id)), this.keys)
+    return this.openObject(id, await this.folder.read(objectKey(id)))
   }
 
   private async text(id: string): Promise<string> {
@@ -655,6 +722,8 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
         if (x.b && !what.has(x.b)) what.set(x.b, e.b || e.m ? `Earlier version of ${p}` : `In the trash: ${p}`)
     }
     for (const [p, e] of this.files) if (e.b) what.set(e.b, p)
+    for (const id of Object.values(this.peers)) what.set(id, 'Another device’s list of files and versions')
+    if (this.index) what.set(this.index, 'This device’s list of files and versions')
     return (await this.folder.list()).map(({ key, size }) => {
       const id = objectOfKey(key)
       const dev = deviceOfKey(key)
@@ -669,7 +738,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
                 ? 'This device’s list of files and versions'
                 : 'Another device’s list of files and versions'
               : id
-                ? (what.get(id) ?? 'Leftover draft, cleaned up when the vault is next opened')
+                ? (what.get(id) ?? 'Leftover, cleaned up when the vault is next opened')
                 : 'Not written by Graphite',
       }
     })
@@ -703,8 +772,8 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
 
   // ---- merging with other devices
 
-  static refs(files: Map<string, Entry>): Set<string> {
-    const out = new Set<string>()
+  static refs(files: Map<string, Entry>, index: string | null = null): Set<string> {
+    const out = new Set<string>(index ? [index] : [])
     for (const e of files.values()) {
       if (e.b) out.add(e.b)
       for (const x of e.h) if (x.b) out.add(x.b)
@@ -730,8 +799,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
 
   /** Stores a downloaded object after checking it decrypts to what its name promises. */
   async receive(id: string, box: Uint8Array): Promise<void> {
-    if (c.objectId(c.open(c.KIND_OBJECT, id, box, this.keys), this.keys) !== id)
-      throw new Error('A downloaded file is damaged.')
+    if (c.objectId(await this.openObject(id, box), this.keys) !== id) throw new Error('A downloaded file is damaged.')
     await this.folder.write(objectKey(id), box)
   }
 
@@ -835,12 +903,41 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
   }
 
   /** An encrypted manifest and the objects it needs, taken at one moment. */
-  snapshot(): Promise<{ rev: number; manifest: Uint8Array; refs: Set<string> }> {
+  snapshot(): Promise<{ rev: number; manifest: Uint8Array; index: string | null; refs: Set<string> }> {
     return this.run(async () => ({
       rev: this.rev,
-      manifest: await this.encodeManifest(),
-      refs: Vault.refs(this.files),
+      manifest: await this.encodeManifest(this.index, this.changed),
+      index: this.index,
+      refs: Vault.refs(this.files, this.index),
     }))
+  }
+
+  /** Remembers which index another device uses, so its file is kept between sessions. */
+  keepIndex(device: string, index: string | null): Promise<void> {
+    return this.run(async () => {
+      if ((this.peers[device] ?? null) === index) return
+      const { [device]: _, ...rest } = this.peers
+      this.peers = index ? { ...rest, [device]: index } : rest
+      await this.persist()
+    })
+  }
+
+  /** Forgets the indexes of devices that are gone. */
+  async keepPeers(devices: string[]): Promise<void> {
+    for (const id of Object.keys(this.peers)) if (!devices.includes(id)) await this.keepIndex(id, null)
+  }
+
+  /** Every file in the vault folder, for a backup. */
+  async copy(): Promise<Map<string, Uint8Array>> {
+    const out = new Map<string, Uint8Array>()
+    // The device files come first, with nothing being saved, so every index they need is on the list.
+    const rest = await this.run(async () => {
+      const keys = (await this.folder.list()).map((f) => f.key).filter((k) => !/(^|\/)\.tmp-/.test(k))
+      for (const k of keys) if (deviceOfKey(k)) out.set(k, await this.folder.read(k))
+      return keys.filter((k) => !out.has(k))
+    })
+    for (const k of rest) out.set(k, await this.folder.read(k))
+    return out
   }
 
   /**
@@ -860,7 +957,8 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
 
   private async collectLocal(manifests: Manifest[]) {
     const refs = new Set<string>()
-    for (const m of manifests) for (const id of Vault.refs(m.files)) refs.add(id)
+    for (const m of manifests) for (const id of Vault.refs(m.files, m.index)) refs.add(id)
+    for (const id of Object.values(this.peers)) refs.add(id)
     for (const f of await this.folder.list()) {
       const old = Date.now() - f.time > DAY
       const id = objectOfKey(f.key)

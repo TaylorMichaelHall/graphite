@@ -4,6 +4,12 @@ What changed in each version, for people who use Graphite. The top section becom
 
 ## Unreleased
 
+- **Update Graphite on all your devices together.** This version stores vaults in a new, smaller way that 0.2.1 and earlier can't read. A device you haven't updated keeps its notes and still sends its changes, but shows a sync error and gets nothing new until you update it. Your vault is converted by itself.
+- Syncing a large vault sends far less. A small change used to send the list of every note and its history along with it. Now only what changed in that list is sent.
+- Notes are compressed before they're encrypted, so new versions take less space on disk and in your bucket.
+- An encrypted backup made while a note is being saved is always complete.
+- Fixed a rare case where losing the connection during the first sync could make Graphite count files another device still needs as unused.
+
 ## 0.2.1 (2026-12-24)
 
 - Weak wifi no longer causes flashes of "Sync problem". Graphite gives connections more time and quietly tries again, and only mentions it, without alarm, once it's been offline for a minute.

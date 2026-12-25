@@ -20,6 +20,8 @@ export async function ready(): Promise<Sodium> {
 
 export const KIND_OBJECT = 1
 export const KIND_DEVICE = 2
+/** An object that was gzipped before it was encrypted. */
+export const KIND_PACKED = 3
 
 const MAGIC = new Uint8Array([0x47, 0x50, 0x48, 0x31])
 

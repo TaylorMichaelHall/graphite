@@ -41,7 +41,7 @@ test('three-way merge, edit beats delete, binary conflicts keep both', async () 
 
 test('deleting forever reaches every device, but not over newer work', async () => {
   const r = new MemoryRemote()
-  const [a, b] = (await fleet(2, r)) as [Dev, Dev]
+  const [a, b] = (await fleet(2, r, undefined, device)) as [Dev, Dev]
   const objects = async (v: Vault) => (await v.folder.list('objects')).length
   for (const p of ['x.md', 'y.md', 'z.md']) {
     await a.v.create(p, `${p} one`)

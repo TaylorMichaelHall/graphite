@@ -62,10 +62,7 @@ export async function runExport(
   send('progress', { label: 'Exporting', done: 0, total: null })
   try {
     if (backup) {
-      const files: Files = new Map()
-      for (const f of await vault.folder.list())
-        if (!/(^|\/)\.tmp-/.test(f.key)) files.set(f.key, await vault.folder.read(f.key))
-      await writeAtomic(file, asZip(files, name))
+      await writeAtomic(file, asZip(await vault.copy(), name))
       return { count: vault.paths().length, path: file }
     }
     if (archive) {

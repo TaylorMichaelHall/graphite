@@ -2,6 +2,7 @@ import { cp } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, test } from 'vitest'
 import { Syncer } from '../src/core/sync.ts'
+import type { OpenOptions } from '../src/core/vault.ts'
 import { Vault } from '../src/core/vault.ts'
 import { contents, device, FAST, MemoryRemote, PASSWORD, rng, tmp } from './helpers.ts'
 
@@ -11,13 +12,19 @@ export interface Dev {
 }
 export const attach = (v: Vault, r: MemoryRemote): Dev => ({ v, s: new Syncer(v, r, { pollMs: 0 }) })
 
-export async function fleet(n: number, r: MemoryRemote, now?: () => number): Promise<Dev[]> {
-  const first = await Vault.create(await tmp(), PASSWORD, device('d0', now), FAST)
+/** Small enough that the devices keep starting new indexes, each at its own pace. */
+const small = (n: string, now?: () => number): OpenOptions => ({
+  ...device(n, now),
+  changesLimit: 400 + 400 * Number(n.slice(1)),
+})
+
+export async function fleet(n: number, r: MemoryRemote, now?: () => number, make = small): Promise<Dev[]> {
+  const first = await Vault.create(await tmp(), PASSWORD, make('d0', now), FAST)
   const out = [attach(first, r)]
   for (let i = 1; i < n; i++) {
     const dir = await tmp()
     await cp(path.join(first.folder.root, 'vault.json'), path.join(dir, 'vault.json'))
-    out.push(attach(await Vault.open(dir, PASSWORD, device('d' + i, now)), r))
+    out.push(attach(await Vault.open(dir, PASSWORD, make('d' + i, now)), r))
   }
   return out
 }
@@ -57,7 +64,7 @@ export function simulate(seeds: number[]) {
           d.v = await Vault.open(
             d.v.folder.root,
             PASSWORD,
-            device(d.v.deviceName, () => (t += 1000)),
+            small(d.v.deviceName, () => (t += 1000)),
           )
           d.s = attach(d.v, r).s
         } else {
