@@ -2,10 +2,11 @@ import path from 'node:path'
 import type { Zippable } from 'fflate'
 import { strToU8, zipSync } from 'fflate'
 import { LinkResolver, parseWikiLinks } from '../shared/links.ts'
+import { cutPart, EMBED_DEPTH, embedKey } from '../shared/parts.ts'
 import { basename, dirname, isHidden, isImage, isMarkdown, join, titleOf } from '../shared/paths.ts'
 import { findTags } from '../shared/tags.ts'
 import type { ExportScope } from '../shared/types.ts'
-import type { RenderEnv } from './markdown.ts'
+import type { Embedded, RenderEnv } from './markdown.ts'
 import { plainLinks, slug, toHtml } from './markdown.ts'
 import type { Item } from './sevenzip.ts'
 import type { Vault } from './vault.ts'
@@ -23,6 +24,10 @@ export interface Bundle {
   /** Everything that isn't a note. */
   others: string[]
   links: LinkResolver
+  /** Text of every note shown inside another, by path. */
+  texts: Map<string, string>
+  /** Pictures only seen in notes shown inside others. */
+  inner: string[]
   read(path: string): Promise<Uint8Array>
 }
 
@@ -34,6 +39,25 @@ export async function gather(vault: Vault, scope: ExportScope): Promise<Bundle> 
   const links = new LinkResolver(all.map((f) => f.path))
   const docs: Doc[] = []
   const others = new Set<string>()
+  const inner = new Set<string>()
+  const texts = new Map<string, string>()
+  const seen = new Set<string>()
+  /** Fetches the notes a note shows, the ones those show, and their pictures. */
+  const follow = async (text: string, from: string) => {
+    for (const l of parseWikiLinks(text)) {
+      const p = l.embed && (l.target ? links.resolve(l.target) : from)
+      if (!p || !isMarkdown(p) || seen.has(embedKey(p, l.heading))) continue
+      seen.add(embedKey(p, l.heading))
+      if (!texts.has(p)) texts.set(p, (await vault.readText(p)).text)
+      const part = cutPart(texts.get(p)!, l.heading)
+      if (part === null) continue
+      for (const t of pictures(part)) {
+        const x = links.resolve(t)
+        if (x && isImage(x)) inner.add(x)
+      }
+      await follow(part, p)
+    }
+  }
   for (const f of all) {
     if (!within(f.path)) continue
     if (!isMarkdown(f.path)) {
@@ -46,10 +70,19 @@ export async function gather(vault: Vault, scope: ExportScope): Promise<Bundle> 
       const p = links.resolve(t)
       if (p && isImage(p)) others.add(p)
     }
+    await follow(text, f.path)
   }
   if (!docs.length && !others.size) throw new Error('There’s nothing here to export yet.')
   const name = scope.kind === 'vault' ? path.basename(vault.folder.root) : titleOf(scope.path)
-  return { name, docs, others: [...others], links, read: (p) => vault.readBytes(p) }
+  return {
+    name,
+    docs,
+    others: [...others],
+    inner: [...inner].filter((p) => !others.has(p)),
+    texts,
+    links,
+    read: (p) => vault.readBytes(p),
+  }
 }
 
 function pictures(text: string): string[] {
@@ -68,6 +101,52 @@ function pictures(text: string): string[] {
   ]
 }
 
+/** What ![[target#heading]] in the note at `path` shows, or null if it should be a link. */
+export function embedded(
+  b: Bundle,
+  path: string,
+  trail: string[],
+  target: string,
+  heading: string,
+  alias: string,
+): Omit<Embedded, 'href'> | null {
+  const p = target ? b.links.resolve(target) : path
+  const text = p && b.texts.get(p)
+  if (!p || text === undefined || text === null) return null
+  if (trail.length > EMBED_DEPTH || trail.includes(embedKey(p, heading))) return null
+  const part = cutPart(text, heading)
+  if (part === null) return null
+  const of = heading.includes('^') ? [] : heading.split('#').filter(Boolean)
+  return { title: alias || [titleOf(p), ...of].join(' › '), path: p, text: part }
+}
+
+/** A note as HTML, with the notes it shows inside it. `make` gives the rest of the env for a note at a path. */
+function render(
+  b: Bundle,
+  text: string,
+  path: string,
+  prefix: string,
+  make: (path: string) => RenderEnv,
+  trail = [embedKey(path, '')],
+): string {
+  const env = make(path)
+  let n = 0
+  return toHtml(text, {
+    ...env,
+    idPrefix: prefix,
+    embed(t, h, alias) {
+      const e = embedded(b, path, trail, t, h, alias)
+      if (!e) return null
+      // Headings and footnotes in it need ids of their own.
+      const html = render(b, e.text, e.path, `${prefix}e${++n}-`, make, [...trail, embedKey(e.path, h)])
+      return { ...e, href: env.href(t, h), html }
+    },
+  })
+}
+
+/** Where a heading is on its page. */
+const anchor = (h: string) => (h.includes('^') ? '' : slug(h.slice(h.lastIndexOf('#') + 1)))
+
 export type Files = Map<string, Uint8Array>
 
 const relative = (from: string, to: string) =>
@@ -83,7 +162,7 @@ export async function asMarkdown(b: Bundle, standardLinks: boolean): Promise<Fil
     const env: RenderEnv = {
       href: (t, h) => {
         const p = t ? b.links.resolve(t) : d.path
-        return p && relative(d.path, p) + (h ? `#${slug(h)}` : '')
+        return p && relative(d.path, p) + (anchor(h) && `#${anchor(h)}`)
       },
       image: (t) => {
         const p = b.links.resolve(t)
@@ -106,6 +185,7 @@ pre { padding: .8em 1em; overflow: auto; white-space: pre-wrap; } pre code { pad
 table { border-collapse: collapse; } th, td { border: 1px solid #d0d7db; padding: .3em .7em; text-align: left; }
 .callout { margin: 1em 0; padding: .7em 1em; border-radius: 6px; --c: #2f7de0; background: color-mix(in srgb, var(--c) 9%, transparent); border-left: 3px solid var(--c); } .callout > :last-child { margin-bottom: 0; }
 .callout-title { font-weight: 650; margin: 0; } summary { cursor: pointer; } .callout.teal { --c: #109b92; } .callout.green { --c: #2d9d57; } .callout.orange { --c: #d97a16; } .callout.red { --c: #d64545; } .callout.purple { --c: #8a5cd6; } .callout.gray { --c: #7c858b; }
+.embed { margin: 1em 0; padding-left: 1em; border-left: 2px solid #8fb5a7; } .embed-title { margin: 0; font-size: .85em; font-weight: 600; } .embed > :last-child { margin-bottom: 0; }
 .footnotes { font-size: .9em; } .footnotes-sep { margin-top: 3em; } .footnote-ref a, .footnote-backref { text-decoration: none; }
 hr { border: 0; border-top: 1px solid #d0d7db; margin: 2em 0; } li.task { list-style: none; margin-left: -1.4em; }
 nav ul { list-style: none; padding-left: 1.1em; } nav > ul { padding: 0; }`
@@ -125,20 +205,20 @@ export const mimeOf = (p: string) => {
 /** One page per note with an index, linked together. */
 export async function asSite(b: Bundle): Promise<Files> {
   const out: Files = new Map()
-  const included = new Set([...b.docs.map((d) => d.path), ...b.others])
+  const included = new Set([...b.docs.map((d) => d.path), ...b.others, ...b.inner])
   const html = (p: string) => (isMarkdown(p) ? p.replace(/\.md$/i, '.html') : p)
   const top = b.docs.some((d) => html(d.path).toLowerCase() === 'index.html') ? 'contents.html' : 'index.html'
   for (const d of b.docs) {
-    const inner = toHtml(d.text, {
+    const inner = render(b, d.text, d.path, '', (at) => ({
       href: (t, h) => {
-        const p = t ? b.links.resolve(t) : d.path
-        return p && included.has(p) ? relative(d.path, html(p)) + (h ? `#${slug(h)}` : '') : null
+        const p = t ? b.links.resolve(t) : at
+        return p && included.has(p) ? relative(d.path, html(p)) + (anchor(h) && `#${anchor(h)}`) : null
       },
       image: (t) => {
         const p = b.links.resolve(t)
         return p && included.has(p) ? relative(d.path, p) : null
       },
-    })
+    }))
     out.set(
       html(d.path),
       strToU8(
@@ -165,7 +245,7 @@ export async function asSite(b: Bundle): Promise<Files> {
   const tree = (d: Dir): string =>
     `<ul>${[...d.dirs].map(([n, x]) => `<li><strong>${esc(n)}</strong>${tree(x)}</li>`).join('')}${d.docs.map((x) => `<li><a href="${relative('', html(x.path))}">${esc(x.title)}</a></li>`).join('')}</ul>`
   out.set(top, strToU8(page(b.name, `<h1 class="title">${esc(b.name)}</h1>\n<nav>${tree(root)}</nav>`)))
-  for (const p of b.others) out.set(p, await b.read(p))
+  for (const p of [...b.others, ...b.inner]) out.set(p, await b.read(p))
   return out
 }
 
@@ -177,22 +257,21 @@ export async function asOnePage(
   print = false,
 ): Promise<string> {
   const sources = new Map<string, string>()
-  for (const p of b.others) {
+  for (const p of [...b.others, ...b.inner]) {
     if (!isImage(p)) continue
     const src = await image(p)
     if (src) sources.set(p, src)
   }
   const id = new Map(b.docs.map((d, i) => [d.path, `n${i}`]))
   const parts = b.docs.map((d) => {
-    const inner = toHtml(d.text, {
-      idPrefix: `${id.get(d.path)}-`,
+    const inner = render(b, d.text, d.path, `${id.get(d.path)}-`, (at) => ({
       unfold: print,
       href: (t, h) => {
-        const p = t ? b.links.resolve(t) : d.path
-        return p && id.has(p) ? `#${id.get(p)}${h ? `-${slug(h)}` : ''}` : null
+        const p = t ? b.links.resolve(t) : at
+        return p && id.has(p) ? `#${id.get(p)}${anchor(h) && `-${anchor(h)}`}` : null
       },
       image: (t) => sources.get(b.links.resolve(t) ?? '') ?? null,
-    })
+    }))
     return `<section id="${id.get(d.path)}">\n<h1 class="title">${esc(d.title)}</h1>\n${inner}</section>`
   })
   const css = CSS + (print ? '' : DARK) + '\nsection + section { margin-top: 5em; }' + extraCss

@@ -9,6 +9,7 @@ What changed in each version, for people who use Graphite. The top section becom
 - **Tabs.** Ctrl+click or middle-click a note, link, day or search result to open it in a new tab. Each tab keeps its place, undo history and folds, and your tabs are there again when you unlock.
 - **Outline.** A panel beside the note lists its headings and follows along as you write or scroll (Ctrl+Shift+O).
 - **Folding.** Fold headings and list items with the arrows beside them. What's folded is remembered.
+- **Embedded notes.** `![[Note]]` on a line of its own shows that note right there, and `![[Note#Heading]]` just that part. Links also suggest a note's headings once you type `#`.
 - **Callouts**, as in Obsidian: `> [!tip] Title`, or `[!tip]-` for one that starts closed.
 - **Footnotes**, both `[^1]` and `^[inline]`. Click one to jump to its text and back.
 - **Tags.** A list of every tag, nested tags such as `#work/ideas`, tags in a note's properties, and suggestions while you type. Searching for `#work` finds exactly that tag and the ones under it.
@@ -16,7 +17,7 @@ What changed in each version, for people who use Graphite. The top section becom
 
 **Changed**
 
-- Callouts and footnotes are kept when you export to web pages, PDF or Word.
+- Embedded notes, callouts and footnotes are kept when you export to web pages, PDF or Word.
 - Ctrl+click on a link now opens it in a new tab. A plain click still opens it in the same one.
 
 ## 0.1.3 (2026-12-24)

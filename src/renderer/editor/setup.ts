@@ -20,7 +20,8 @@ import { EditorSelection, EditorState, Prec } from '@codemirror/state'
 import type { Command } from '@codemirror/view'
 import { drawSelection, dropCursor, EditorView, keymap, placeholder } from '@codemirror/view'
 import { CALLOUT_TYPES } from '../../shared/callouts.ts'
-import { basename, dirname, isHidden } from '../../shared/paths.ts'
+import { headingsIn } from '../../shared/parts.ts'
+import { basename, dirname, isHidden, isMarkdown } from '../../shared/paths.ts'
 import { TAG_NAME } from '../../shared/tags.ts'
 import { api } from '../api.ts'
 import { files } from '../files.ts'
@@ -127,6 +128,47 @@ function linkCompletions(cx: CompletionContext): CompletionResult | null {
   }
 }
 
+/** Offers a note's headings after [[Note#. */
+async function headingCompletions(cx: CompletionContext): Promise<CompletionResult | null> {
+  const m = cx.matchBefore(/\[\[[^[\]\n|#]*#[^[\]\n|#^]*$/)
+  if (!m) return null
+  const hash = m.text.indexOf('#')
+  const target = m.text.slice(2, hash).trim()
+  const path = target && files.current.resolver.resolve(target)
+  if (target && (!path || !isMarkdown(path))) return null
+  const text = path
+    ? await api.readText(path).then(
+        (r) => r.text,
+        () => '',
+      )
+    : cx.state.doc.toString()
+  if (cx.aborted) return null
+  // Characters that would end the link are left out. They don't matter when it's followed.
+  const names = headingsIn(text).map((h) =>
+    h
+      .replace(/[[\]|#^]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  )
+  return {
+    from: m.from + hash + 1,
+    validFor: /^[^[\]\n|#^]*$/,
+    options: [...new Set(names)].filter(Boolean).map((label, i) => ({
+      label,
+      // In the order they come in the note.
+      boost: -Math.min(i, 98),
+      apply(view: EditorView, _c: unknown, from: number, to: number) {
+        const closed = view.state.sliceDoc(to, to + 2) === ']]'
+        view.dispatch({
+          changes: { from, to, insert: closed ? label : `${label}]]` },
+          selection: { anchor: from + label.length + 2 },
+          userEvent: 'input.complete',
+        })
+      },
+    })),
+  }
+}
+
 const TAG_START = new RegExp(`(?:^|(?<=[\\s(]))#${TAG_NAME}$`, 'u')
 
 async function tagCompletions(cx: CompletionContext): Promise<CompletionResult | null> {
@@ -229,7 +271,10 @@ export function editorSetup(o: SetupOptions): Extension {
         { key: 'Tab', run: acceptCompletion },
       ]),
     ),
-    autocompletion({ override: [linkCompletions, tagCompletions, calloutCompletions], icons: false }),
+    autocompletion({
+      override: [linkCompletions, headingCompletions, tagCompletions, calloutCompletions],
+      icons: false,
+    }),
     search({ top: true }),
     highlightSelectionMatches({ minSelectionLength: 3 }),
     placeholder(o.hint),

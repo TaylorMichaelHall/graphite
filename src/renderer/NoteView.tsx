@@ -3,10 +3,12 @@ import type { ViewUpdate } from '@codemirror/view'
 import { EditorView } from '@codemirror/view'
 import { useEffect, useRef, useState } from 'react'
 import { dateOfDaily } from '../shared/daily.ts'
+import { findPart } from '../shared/parts.ts'
 import { basename, dirname, isImage, isMarkdown, join, titleOf } from '../shared/paths.ts'
 import type { Backlink, Settings } from '../shared/types.ts'
 import { api, on } from './api.ts'
 import { NoteBuffer } from './editor/buffer.ts'
+import { refreshEmbeds } from './editor/embed.ts'
 import { foldAll, foldKeys, restoreFolds, unfoldAll } from './editor/fold.ts'
 import type { PreviewHost } from './editor/preview.ts'
 import { refreshPreview } from './editor/preview.ts'
@@ -82,6 +84,27 @@ class Pictures {
   }
 }
 
+/** Text of notes embedded in the open one, by blob. */
+class Texts {
+  private known = new Map<string, string | Promise<string>>()
+  note(path: string) {
+    const version = files.current.list.find((f) => f.path === path)?.blob
+    if (!version) return null
+    return { version, text: () => this.known.get(version) ?? this.load(path, version) }
+  }
+  private load(path: string, version: string) {
+    const text = api.readText(path).then((r) => {
+      // Kept as plain text from now on, so it can be drawn again at once.
+      if (this.known.size > 100) this.known.clear()
+      this.known.set(r.blob, r.text)
+      return r.text
+    })
+    text.catch(() => this.known.delete(version))
+    this.known.set(version, text)
+    return text
+  }
+}
+
 async function startingText(path: string, day: Date | null, settings: Settings): Promise<string> {
   if (!day || !settings.dailyTemplate) return ''
   const t = files.current.resolver.resolve(settings.dailyTemplate)
@@ -94,16 +117,7 @@ async function startingText(path: string, day: Date | null, settings: Settings):
     .replace(/\{\{time(?::[^}]*)?\}\}/g, now.toTimeString().slice(0, 5))
 }
 
-function headingOffset(doc: string, heading: string): number | null {
-  const want = heading.split('#').at(-1)!.trim().toLowerCase()
-  let at = 0
-  for (const l of doc.split('\n')) {
-    const m = l.match(/^#{1,6}\s+(.*?)\s*#*$/)
-    if (m && m[1]!.toLowerCase() === want) return at
-    at += l.length + 1
-  }
-  return null
-}
+const headingOffset = (doc: string, heading: string) => findPart(doc, heading)?.from ?? null
 
 export function NoteView(p: Props) {
   const { path } = p.target
@@ -147,7 +161,11 @@ function Note(p: Props) {
       if (dead || !host.current) return
 
       const pictures = new Pictures()
+      const texts = new Texts()
       const preview: PreviewHost = {
+        path: () => props.current.target.path,
+        trail: [],
+        note: (x) => texts.note(x),
         resolve: (t) => files.current.resolver.resolve(t),
         image: (x) => (isImage(x) ? pictures.get(x) : Promise.resolve(null)),
         openLink: (t, h, tab) => props.current.onLink(t, h, tab),
@@ -244,6 +262,7 @@ function Note(p: Props) {
   useEffect(() => {
     if (!active) return
     view.current?.dispatch({ effects: refreshPreview.of(null) })
+    refreshEmbeds()
     let live = true
     void api.backlinks(path).then(
       (l) => live && setLinks(l),

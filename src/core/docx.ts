@@ -17,8 +17,11 @@ import {
   TextRun,
   WidthType,
 } from 'docx'
+import { body, embedKey } from '../shared/parts.ts'
 import type { Bundle } from './export.ts'
-import { body, md } from './markdown.ts'
+import { embedded } from './export.ts'
+import type { Embedded } from './markdown.ts'
+import { md } from './markdown.ts'
 
 type Token = ReturnType<typeof md.parse>[number]
 /** Pixel size of a picture, or null if it isn't a kind Word can show. */
@@ -40,11 +43,12 @@ export async function asDocx(b: Bundle, measure: Measure): Promise<Uint8Array> {
   const footnotes: Record<string, { children: Paragraph[] }> = {}
   /** Word numbers footnotes through the whole document, markdown from 1 in each note. */
   let before = 0
+  let used = 0
   let lists = 0
 
   const picture = async (target: string): Promise<ParagraphChild> => {
     const p = b.links.resolve(target)
-    const data = p && b.others.includes(p) ? await b.read(p) : null
+    const data = p && (b.others.includes(p) || b.inner.includes(p)) ? await b.read(p) : null
     const size = data && measure(data)
     if (!data || !size) return new TextRun({ text: `[Picture: ${target}]`, italics: true })
     const scale = Math.min(1, MAX_WIDTH / size.width)
@@ -122,13 +126,22 @@ export async function asDocx(b: Bundle, measure: Measure): Promise<Uint8Array> {
     return out
   }
 
-  for (const [n, d] of b.docs.entries()) {
-    children.push(new Paragraph({ text: d.title, heading: HeadingLevel.TITLE, pageBreakBefore: n > 0 }))
-    const all = md.parse(body(d.text), { href: () => null, image: (t: string) => t })
+  /** Adds a note's text, and that of the notes it shows, `quote` levels in. */
+  const write = async (note: string, path: string, trail: string[], quote: number) => {
+    const all = md.parse(body(note), {
+      href: () => null,
+      image: (t: string) => t,
+      embed: (t: string, h: string, alias: string) => {
+        const e = embedded(b, path, trail, t, h, alias)
+        return e && { ...e, key: embedKey(e.path, h) }
+      },
+    })
+    const mine = used
+    before = mine
+    used += all.filter((t) => t.type === 'footnote_open').length
     const end = all.findIndex((t) => t.type === 'footnote_block_open')
     const tokens = end < 0 ? all : all.slice(0, end)
     const stack: { ordered: boolean; instance: number }[] = []
-    let quote = 0
     let itemStart = false
     let heading = 0
     for (let i = 0; i < tokens.length; i++) {
@@ -139,7 +152,17 @@ export async function asDocx(b: Bundle, measure: Measure): Promise<Uint8Array> {
       else if (t.type === 'list_item_open') itemStart = true
       else if (t.type === 'blockquote_open') quote++
       else if (t.type === 'blockquote_close') quote--
-      else if (t.type === 'heading_open') heading = Number(t.tag[1])
+      else if (t.type === 'embed') {
+        const e = t.meta as unknown as Embedded & { key: string }
+        const line = { left: { style: BorderStyle.SINGLE, size: 18, color: '8FB5A7', space: 10 } }
+        const indent = { left: 360 * (stack.length + quote + 1) }
+        children.push(
+          new Paragraph({ children: [new TextRun({ text: e.title, bold: true, size: 18 })], border: line, indent }),
+        )
+        await write(e.text, e.path, [...trail, e.key], stack.length + quote + 1)
+        before = mine
+        itemStart = false
+      } else if (t.type === 'heading_open') heading = Number(t.tag[1])
       else if (t.type === 'heading_close') heading = 0
       else if (t.type === 'hr')
         children.push(
@@ -200,15 +223,18 @@ export async function asDocx(b: Bundle, measure: Measure): Promise<Uint8Array> {
         itemStart = false
       }
     }
-    let note = 0
+    let id = 0
     for (const t of end < 0 ? [] : all.slice(end)) {
       if (t.type === 'footnote_open') {
-        note = before + Number(t.meta?.id) + 1
-        footnotes[note] = { children: [] }
+        id = before + Number(t.meta?.id) + 1
+        footnotes[id] = { children: [] }
       } else if (t.type === 'inline')
-        footnotes[note]!.children.push(new Paragraph({ children: await inline(t.children ?? []) }))
+        footnotes[id]!.children.push(new Paragraph({ children: await inline(t.children ?? []) }))
     }
-    before = note || before
+  }
+  for (const [n, d] of b.docs.entries()) {
+    children.push(new Paragraph({ text: d.title, heading: HeadingLevel.TITLE, pageBreakBefore: n > 0 }))
+    await write(d.text, d.path, [embedKey(d.path, '')], 0)
   }
 
   const levels = (make: (i: number) => { format: (typeof LevelFormat)[keyof typeof LevelFormat]; text: string }) =>

@@ -1211,6 +1211,40 @@ main {
   font-size: 0.9em;
   overflow-wrap: anywhere;
 }
+.cm-embed {
+  /* Not a block, which would leave an empty line on either side. */
+  display: inline-block;
+  width: calc(100% - 2px);
+  vertical-align: top;
+  margin: 4px 0;
+  padding: 2px 0 2px 16px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  text-indent: 0;
+  white-space: normal;
+  cursor: default;
+}
+.cm-embed .cm-content {
+  cursor: default;
+}
+.cm-embed-title {
+  display: block;
+  max-width: 100%;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--lead);
+  font: 600 13px / 1.6 var(--ui);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.cm-embed-title:hover {
+  color: var(--link);
+  text-decoration: underline;
+}
+.cm-embed-note {
+  padding: 0 2px;
+  color: var(--lead);
+}
 .cm-table {
   overflow-x: auto;
   padding: 8px 0;

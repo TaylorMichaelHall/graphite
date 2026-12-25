@@ -8,11 +8,20 @@ import type { Callout } from '../../shared/callouts.ts'
 import { parseCallout } from '../../shared/callouts.ts'
 import type { Footnotes } from '../../shared/footnotes.ts'
 import { findFootnotes } from '../../shared/footnotes.ts'
+import type { WikiLink } from '../../shared/links.ts'
 import { parseWikiLinks } from '../../shared/links.ts'
-import { isImage } from '../../shared/paths.ts'
+import { cutPart, EMBED_DEPTH, EMBED_LINE, embedKey } from '../../shared/parts.ts'
+import { isImage, isMarkdown } from '../../shared/paths.ts'
 import { findTags } from '../../shared/tags.ts'
+import { Embed } from './embed.ts'
 
 export interface PreviewHost {
+  /** The note being shown. */
+  path(): string
+  /** The notes this one is embedded in, and itself, so none of them is shown inside itself. */
+  trail: string[]
+  /** Another note's text, and something that changes when it does. */
+  note(path: string): { version: string; text(): string | Promise<string> } | null
   resolve(target: string): string | null
   /** An object URL for a picture in the vault, or null. */
   image(path: string): Promise<string | null>
@@ -21,7 +30,19 @@ export interface PreviewHost {
   openTag(tag: string): void
 }
 
-const noHost: PreviewHost = { resolve: () => null, image: async () => null, openLink() {}, openUrl() {}, openTag() {} }
+/** What a note being shown is inside of, ending with itself. */
+export const trailOf = (h: PreviewHost) => (h.trail.length ? h.trail : [embedKey(h.path(), '')])
+
+const noHost: PreviewHost = {
+  path: () => '',
+  trail: [],
+  note: () => null,
+  resolve: () => null,
+  image: async () => null,
+  openLink() {},
+  openUrl() {},
+  openTag() {},
+}
 export const previewHost = Facet.define<PreviewHost, PreviewHost>({ combine: (v) => v[0] ?? noHost })
 
 /** Redraws the preview, e.g. when files a link points to appear. */
@@ -191,6 +212,7 @@ class Checkbox extends WidgetType {
     box.type = 'checkbox'
     box.checked = this.checked
     box.setAttribute('aria-label', 'Done')
+    box.disabled = view.state.readOnly
     box.onmousedown = (e) => e.preventDefault()
     box.onclick = () => {
       const line = view.state.doc.lineAt(view.posAtDOM(wrap))
@@ -430,6 +452,27 @@ function build(view: EditorView): DecorationSet {
     } else out.push(Decoration.replace({ widget }).range(from, to))
   }
 
+  /** Shows a note in place of ![[it]], if that has a line to itself. Otherwise it's just a link. */
+  const embed = (from: number, to: number, l: WikiLink, found: string | null): boolean => {
+    const line = s.doc.lineAt(from)
+    const here = host.path()
+    const path = l.target ? found : here
+    if (!path || !isMarkdown(path) || !EMBED_LINE.test(line.text)) return false
+    const trail = trailOf(host)
+    if (trail.length > EMBED_DEPTH || trail.includes(embedKey(path, l.heading))) return false
+    let source = host.note(path)
+    if (path === here && !s.readOnly) {
+      const text = s.doc.toString()
+      source = { version: cutPart(text, l.heading) ?? '', text: () => text }
+    }
+    if (!source) return false
+    const widget = new Embed(path, l.heading, l.alias, source.version, source.text)
+    if (touches(s, line.from, line.to)) {
+      out.push(mark('cm-source').range(from, to), Decoration.widget({ widget, side: 1 }).range(to))
+    } else out.push(Decoration.replace({ widget }).range(from, to))
+    return true
+  }
+
   const enter = (ref: SyntaxNodeRef): boolean | void => {
     const { name, from, to } = ref
     if (to <= fm && name !== 'Document') return false
@@ -465,6 +508,7 @@ function build(view: EditorView): DecorationSet {
           picture(from, to, l.target, path, '', Number(l.alias) || 0)
           return false
         }
+        if (l.embed && embed(from, to, l, path)) return false
         out.push(
           mark(`cm-wikilink${path === null ? ' unresolved' : ''}`, {
             'data-target': l.target,

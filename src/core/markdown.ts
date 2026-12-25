@@ -2,12 +2,26 @@ import MarkdownIt from 'markdown-it'
 import footnotes from 'markdown-it-footnote'
 import { parseCallout } from '../shared/callouts.ts'
 import { parseWikiLinks } from '../shared/links.ts'
+import { body, EMBED_LINE } from '../shared/parts.ts'
+import { isImage } from '../shared/paths.ts'
+
+export interface Embedded {
+  title: string
+  href: string | null
+  path: string
+  /** Its markdown. */
+  text: string
+  /** The same as HTML, where that's wanted. */
+  html?: string
+}
 
 export interface RenderEnv {
   /** Where a link to a note or file should go, or null to show plain text. */
   href(target: string, heading: string): string | null
   /** Source for a picture in the vault, or null if it isn't there. */
   image(target: string): string | null
+  /** What ![[Note]] shows, or null to make it a link. Without this, it's always a link. */
+  embed?(target: string, heading: string, alias: string): Embedded | null
   /** Put before heading ids, to keep them apart when notes share a page. */
   idPrefix?: string
   /** Show the insides of closed callouts, for paper. */
@@ -106,6 +120,51 @@ md.core.ruler.after('block', 'callouts', (state) => {
   }
 })
 
+/** Lines with nothing but ![[Note]] become that note. */
+md.core.ruler.before('inline', 'embeds', (state) => {
+  const env = state.env as unknown as RenderEnv
+  if (!env.embed || !state.src.includes('![[')) return
+  const out: typeof state.tokens = []
+  const ts = state.tokens
+  for (let i = 0; i < ts.length; i++) {
+    const text = ts[i + 1]
+    const close = ts[i + 2]
+    if (ts[i]!.type !== 'paragraph_open' || text?.type !== 'inline' || !text.content.includes('![[')) {
+      out.push(ts[i]!)
+      continue
+    }
+    let lines: string[] = []
+    const flush = () => {
+      if (!lines.length) return
+      const part = Object.assign(new state.Token('inline', '', 0), text, { content: lines.join('\n'), children: [] })
+      out.push(ts[i]!, part, close!)
+      lines = []
+    }
+    for (const line of text.content.split('\n')) {
+      const l = EMBED_LINE.test(line) ? parseWikiLinks(line)[0] : undefined
+      const embed = l && env.embed(l.target, l.heading, l.alias)
+      if (!embed) {
+        lines.push(line)
+        continue
+      }
+      flush()
+      const t = new state.Token('embed', 'div', 0)
+      t.block = true
+      t.meta = { ...embed }
+      out.push(t)
+    }
+    flush()
+    i += 2
+  }
+  state.tokens = out
+})
+md.renderer.rules.embed = (ts, i) => {
+  const e = ts[i]!.meta as unknown as Embedded
+  const title = md.utils.escapeHtml(e.title)
+  const link = e.href ? `<a href="${md.utils.escapeHtml(e.href)}">${title}</a>` : title
+  return `<div class="embed">\n<p class="embed-title">${link}</p>\n${e.html ?? ''}</div>\n`
+}
+
 md.core.ruler.after('inline', 'journal', (state) => {
   const env = state.env as unknown as RenderEnv
   state.tokens.forEach((t, i) => {
@@ -154,9 +213,6 @@ md.renderer.rules.heading_open = (ts, i, _o, env) => {
   return `<${ts[i]!.tag} id="${md.utils.escapeHtml(((env as unknown as RenderEnv).idPrefix ?? '') + slug(text))}">`
 }
 
-/** Drops a leading ---properties--- block. */
-export const body = (text: string) => text.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, '')
-
 export const toHtml = (text: string, env: RenderEnv) =>
   md.render(body(text), { ...env, docId: env.idPrefix?.replace(/-$/, '') })
 
@@ -167,7 +223,7 @@ export function plainLinks(text: string, env: RenderEnv): string {
   for (const l of parseWikiLinks(text)) {
     const to = l.embed ? env.image(l.target) : env.href(l.target, l.heading)
     const label = (/^\d+$/.test(l.alias) && l.embed ? '' : l.alias) || l.target || l.heading
-    out += text.slice(at, l.from) + (to ? `${l.embed ? '!' : ''}[${label}](${to})` : label)
+    out += text.slice(at, l.from) + (to ? `${l.embed && isImage(to) ? '!' : ''}[${label}](${to})` : label)
     at = l.to
   }
   return out + text.slice(at)

@@ -798,6 +798,156 @@ async function tabbing() {
   await again.close()
 }
 
+async function embedding() {
+  const d = await launch('embedding')
+  const { page } = d
+  await create(d)
+  const HOST = `The top line.
+
+![[Recipe#Method]]
+
+Words with ![[Recipe]] inside stay a link.
+
+- ![[Short]]
+
+![[#Down here]]
+
+![[Recipe#Nothing]]
+
+# Down here
+
+Text of this very note.
+
+The end`
+  await call(
+    page,
+    'createNote',
+    'Recipe.md',
+    `Secret intro.\n\n# Method\n\n> [!tip] Warm the **oven**\n\n- [ ] mix\n- see [[Short]] #baking\n\n![[Nested]]\n\n# After\n\nNot shown.`,
+  )
+  await call(page, 'createNote', 'Short.md', 'A short note.')
+  await call(page, 'createNote', 'Nested.md', 'Nested text.\n\n![[Host]]\n\n![[Recipe#Method]]')
+  await call(page, 'createNote', 'Host.md', HOST)
+  await page.waitForSelector('.tree >> text="Short"')
+  await openNote(page, 'Host')
+  const body = () => page.locator('.editor > .cm-editor > .cm-scroller > .cm-content')
+  const doc = () => body().evaluate((c) => (c.cmTile ?? c.cmView).view.state.doc.toString())
+  const line = (t) =>
+    page.locator('.editor > .cm-editor > .cm-scroller > .cm-content > .cm-line', { hasText: t }).last()
+  const shown = () => body().innerText()
+  await line('The end').click()
+  await until('embeds', async () =>
+    /Warm the oven[\s\S]*Nested text[\s\S]*A short note[\s\S]*Text of this very note/.test(await shown()),
+  )
+  for (const no of ['Secret intro', 'Not shown', '[!tip]', '![['])
+    assert(!(await shown()).includes(no), `“${no}” should be hidden`)
+  assert((await shown()).includes('There’s no “Nothing” in this note.'))
+  // The note itself, and one already being shown, are links inside it rather than shown again.
+  assert.equal(await page.locator('.cm-embed .cm-embed .cm-embed').count(), 0)
+  assert.equal(await page.locator('.cm-embed .cm-embed .cm-wikilink').count(), 2)
+  const heights = await line('A short note').evaluate((l) => [
+    l.offsetHeight,
+    l.querySelector('.cm-embed').offsetHeight,
+  ])
+  assert(heights[0] - heights[1] < 20, `no empty lines around an embed: ${heights}`)
+  await page.locator('.note').evaluate((e) => e.scrollTo(0, 0))
+  await page.waitForTimeout(100)
+  await shot(page, 'embeds')
+
+  // A checkbox in one can't be ticked, and clicking its text goes to the line with the link.
+  assert(await page.locator('.cm-embed input[type=checkbox]').isDisabled())
+  await page.locator('.cm-embed .cm-line', { hasText: 'A short note' }).click()
+  await until('the link shows', async () => (await shown()).includes('![[Short]]'))
+  assert((await shown()).includes('A short note.'), 'with the note still under it')
+  await page.keyboard.type('!')
+  await until('typing goes in the note around it', async () => (await doc()).includes('- ![[Short]]!'))
+  await page.keyboard.press('Backspace')
+  await until('back', async () => (await doc()) === HOST)
+
+  // They follow changes, in this note and in others.
+  await line('Text of this very note').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' More.')
+  await until(
+    'own part updated',
+    async () => (await page.locator('.cm-embed', { hasText: 'Text of this very note. More.' }).count()) === 1,
+  )
+  const n = await call(page, 'readText', 'Nested.md')
+  await call(page, 'saveText', 'Nested.md', 'Changed elsewhere.', n.blob)
+  await until('nested one updated', async () => (await shown()).includes('Changed elsewhere.'))
+  await call(page, 'rename', [['Short.md', 'Brief.md']])
+  await until('renamed', async () => (await doc()).includes('![[Brief]]'))
+  await until('still shown', async () => (await shown()).includes('A short note.'))
+
+  // Links and tags in them work, and the title opens the note at that part.
+  await page.locator('.cm-embed .cm-tag').click()
+  await until('tag search', async () => (await page.inputValue('.palette input')) === '#baking')
+  await page.keyboard.press('Escape')
+  await page.locator('.cm-embed .cm-wikilink', { hasText: 'Brief' }).click()
+  await until('followed', async () => (await page.locator('.where').innerText()) === 'Brief.md')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await page.waitForSelector('.cm-embed-title')
+  await page
+    .locator('.cm-embed-title', { hasText: 'Recipe › Method' })
+    .first()
+    .click({ modifiers: ['Control'] })
+  await until('opened in a tab', async () => (await page.locator('.tab.on').innerText()) === 'Recipe')
+  await until('at the heading', () =>
+    page.evaluate(() => {
+      const c = document.querySelector('.page:not([hidden]) .cm-content')
+      const { state } = (c.cmTile ?? c.cmView).view
+      return state.doc.lineAt(state.selection.main.head).text === '# Method'
+    }),
+  )
+
+  // Headings are offered while linking to one.
+  await page.keyboard.press('Control+w')
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type('\n![[Recipe#')
+  await page.waitForSelector('.cm-tooltip-autocomplete')
+  assert.match(await page.innerText('.cm-tooltip-autocomplete'), /Method[\s\S]*After/)
+  await page.waitForTimeout(100)
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await until('completed', async () => (await doc()).endsWith('\n![[Recipe#After]]'))
+  await call(page, 'setSettings', { theme: 'dark' })
+  await page.locator('.note').evaluate((e) => e.scrollTo(0, 0))
+  await page.waitForTimeout(200)
+  await shot(page, 'embeds-dark')
+
+  // Code is coloured in many languages, each loaded when it's first needed.
+  const CODE = {
+    python: 'def f():\n    return "x"',
+    rust: 'fn main() { let x = "y"; }',
+    sql: "SELECT a FROM b WHERE c = 'd'",
+    yaml: 'key: "value"',
+    bash: 'if true; then echo "hi"; fi',
+    go: 'func main() { return "a" }',
+    haskell: 'main = putStrLn "a"',
+    toml: 'a = "b"',
+  }
+  await call(
+    page,
+    'createNote',
+    'Code.md',
+    Object.entries(CODE)
+      .map(([l, c]) => `\`\`\`${l}\n${c}\n\`\`\``)
+      .join('\n\n'),
+  )
+  await page.waitForSelector('.tree >> text="Code"')
+  await openNote(page, 'Code')
+  await page.keyboard.press('Control+End')
+  for (const [l, c] of Object.entries(CODE)) {
+    const string = c.match(/(["']).*?\1/)[0]
+    await until(`${l} coloured`, () =>
+      page.evaluate((t) => [...document.querySelectorAll('.cm-block span')].some((x) => x.textContent === t), string),
+    )
+  }
+  await shot(page, 'code')
+  assert.deepEqual(d.errors, [])
+  await d.close()
+}
+
 async function secrecy() {
   const d = await launch('secrecy')
   const { page } = d
@@ -1338,6 +1488,7 @@ async function organizing() {
 
 const all = {
   tabbing,
+  embedding,
   editing,
   marking,
   folding,
