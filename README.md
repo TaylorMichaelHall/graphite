@@ -68,7 +68,7 @@ To run it from source, with Node 24 or later:
 
 ## What is and isn't protected
 
-Note text, names, folders, pictures, preferences and S3 keys are encrypted. Someone with your vault folder or bucket can still see how many files there are, their sizes, and when they changed.
+Note text, names, folders, pictures, preferences and S3 keys are encrypted. Someone with your vault folder or bucket can still see how many files there are, roughly how big they are, and when they changed.
 
 Graphite can't control everything around it:
 

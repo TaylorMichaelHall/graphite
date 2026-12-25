@@ -22,19 +22,17 @@ const last = (r: MemoryRemote, n: string) => r.files.get(deviceKey(id(n)))!.data
 /** Rewrites a vault the way 0.2 did: one device file with everything in it, and nothing compressed. */
 async function asVersion1(v: Vault) {
   const dir = v.folder.root
-  const keys = c.openHeader(v.header, PASSWORD)
+  const [keys] = c.openHeader(v.header, PASSWORD)
   const m = await v.withIndex(await v.decodeManifest(v.deviceId, await v.folder.read(deviceKey(v.deviceId))))
   for (const b of Vault.refs(m.files)) {
-    const box = await v.folder.read(objectKey(b))
-    if (box[4] !== c.KIND_PACKED) continue
     const e = [...m.files].find(([, e]) => e.b === b)
     const data = e ? await v.readBytes(e[0]) : Buffer.from(await v.versionText(b))
-    await v.folder.write(objectKey(b), c.seal(c.KIND_OBJECT, b, data, keys))
+    await v.folder.write(objectKey(b), c.sealV1(c.KIND_OBJECT, b, data, keys))
   }
   const { index, peers: _, ...rest } = m
   const json = JSON.stringify({ ...rest, version: 1, files: [...m.files], gc: {} })
   await v.close()
-  await writeFile(path.join(dir, deviceKey(m.device)), c.seal(c.KIND_DEVICE, m.device, gzipSync(json), keys))
+  await writeFile(path.join(dir, deviceKey(m.device)), c.sealV1(c.KIND_DEVICE, m.device, gzipSync(json), keys))
   if (index) await rm(path.join(dir, objectKey(index)))
   return dir
 }
@@ -109,8 +107,8 @@ test('text is compressed, and what can’t shrink is stored as it is', async () 
   await v.create('p.png', picture)
   const box = async (p: string) => v.folder.read(objectKey(v.list().find((f) => f.path === p)!.blob))
   expect((await box('long.md')).length).toBeLessThan(prose.length / 10)
-  expect((await box('p.png')).length).toBe(picture.length + 45)
-  expect((await box('tiny.md')).length).toBe(1 + 45)
+  expect((await box('p.png')).length).toBe(c.paddedSize(picture.length + 2) + 53)
+  expect((await box('tiny.md')).length).toBe(256 + 53)
   expect(v.list().find((f) => f.path === 'long.md')!.size).toBe(prose.length)
   await v.close()
   const again = await Vault.open(v.folder.root, PASSWORD, device('a'))

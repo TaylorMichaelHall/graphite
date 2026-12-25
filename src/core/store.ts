@@ -32,6 +32,8 @@ export async function writeAtomic(file: string, data: Uint8Array | string): Prom
 export const objectKey = (id: string) => `objects/${id.slice(0, 2)}/${id.slice(2)}.gph`
 export const deviceKey = (id: string) => `devices/${id}.gph`
 export const HEADER_KEY = 'vault.json'
+/** A vault.json with a new master key, waiting for someone to type its password. Never in the bucket. */
+export const NEXT_HEADER_KEY = 'vault.next.json'
 
 export function objectOfKey(key: string): string | null {
   const m = key.match(/^objects\/([0-9a-f]{2})\/([0-9a-f]{62})\.gph$/)

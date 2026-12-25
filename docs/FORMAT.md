@@ -16,9 +16,48 @@ The implementation is `src/core/crypto.ts`, using libsodium.
 
 1. Argon2id (3 passes, 256 MiB) turns the NFKC-normalized password into a key.
 2. That key opens `key.box` (XSalsa20-Poly1305), giving a random 32-byte master key.
-3. `crypto_kdf`, context `graphite`, derives subkeys: 1 for encryption, 2 for object names, 3 to authenticate `vault.json`.
+3. `crypto_kdf`, context `graphite`, derives subkeys: 1 for encryption, 2 for object names, 3 to authenticate `vault.json`, 4 to lock older master keys. The first 8 bytes of subkey 5 are the key's name, which is public.
 
-A `.gph` file is `"GPH1"`, a kind byte (1 object, 2 device, 3 gzipped object), a 24-byte nonce, then XChaCha20-Poly1305 ciphertext. The associated data is `GPH1/<kind>/<name>`, where the name is the object or device ID. An object's name is the keyed BLAKE2b-256 hash of its content, before any compression. Objects are gzipped when that makes them smaller.
+A `.gph` file is:
+
+| Bytes | Contents                                                                 |
+| ----- | ------------------------------------------------------------------------ |
+| 4     | `"GPH2"`                                                                 |
+| 1     | Kind: 1 object, 2 device file                                            |
+| 8     | Name of the key it's encrypted with                                      |
+| 24    | Nonce                                                                    |
+| rest  | XChaCha20-Poly1305 ciphertext, with associated data `GPH2/<kind>/<name>` |
+
+The name in the associated data is the object or device ID. An object's name is the keyed BLAKE2b-256 hash of its content, made with the same master key that encrypts it.
+
+Inside is one byte for the encoding (0 as it is, 1 gzipped), the content, a byte `0x80`, and zeros up to the padded size. Objects are gzipped when that makes them smaller. The padded size is at least 256 bytes, and above that follows [Padmé](https://petsymposium.org/popets/2019/popets-2019-0056.php), which adds at most 12%. It hides a file's exact size, not its rough size.
+
+A file with a kind, encoding or `GPH` number that Graphite doesn't know was written by a newer version, and it says so.
+
+### Older files
+
+`"GPH1"` files have no key name, encoding byte or padding: they're the magic, kind, nonce and ciphertext, with `GPH1/<kind>/<name>` as associated data. They always use the vault's first key. Kind 1 is an object, 2 a device file (always gzipped) and 3 a gzipped object. Files that exist are never converted, except device files.
+
+Until a vault's key is replaced, device files are still written as `GPH1`, with zeros after the gzip data as padding. That way Graphite 0.2.1 and earlier can read enough to ask to be updated, rather than call the file damaged.
+
+### Replacing the master key
+
+Changing the password locks the same master key again, so an old `vault.json` and its password still open everything. Replacing the key means new writing can't be read that way. Graphite can read vaults whose key was replaced, but can't replace one yet.
+
+A replaced key makes `vault.json` version 2. `key.box` holds the new master key, and `older` (`nonce`, `box`) holds all the earlier ones, newest first, locked with the new key's subkey 4. The `mac` covers `older` too, and uses the new key. A vault whose key was never replaced stays at version 1.
+
+Everything written from then on uses the new key. Files from before keep theirs, so whoever had the old key can still read those.
+
+The new key is never locked with an old one, or whoever has the old one could follow along. So each other device needs the password once more:
+
+1. It finds a version 2 `vault.json` in the bucket that its key can't vouch for. It saves it as `vault.next.json`, stops syncing, and asks to be locked and unlocked. Notes can still be written, and stay on the device.
+2. When unlocking, the password is tried on `vault.next.json` first. If it opens, and `older` has the key that the device's own `vault.json` was made with, it takes that file's place. Otherwise the old file and password go on working, without sync.
+
+A `vault.json` in the bucket made with an older key is out of date, whatever its revision, and is replaced.
+
+If two devices replace the key at the same moment, one loses, and neither has the other's key. Whatever does the replacing has to sync just before and check just after.
+
+## Device files
 
 Device files are gzipped JSON, currently `version` 2. `files` is a list of `[path, entry]`; an entry has `v` (version vector), `b` (object, or null if deleted), `t` (time), `d` (device), `s` (size) and `h` (earlier versions). A deletion that was really a rename has `m` (the new path). An entry deleted from the trash has `p` (version vector): devices drop every version it includes from `h`, along with its object.
 
@@ -26,7 +65,7 @@ So that a small change doesn't mean sending the whole list, a device file over 3
 
 The copy of the device file on disk also has `gc` (unused objects in the bucket, and since when) and `peers` (the index each other device used last, kept so it isn't downloaded again). Neither is uploaded.
 
-Version 1, written by Graphite 0.2.1 and earlier, has no `index` and always lists everything. Graphite still reads it, and writes version 2 at the next change. Those earlier versions can't read version 2 or gzipped objects, and ask to be updated.
+Version 1, written by Graphite 0.2.1 and earlier, has no `index` and always lists everything. Graphite still reads it, and writes version 2 at the next change. Those earlier versions can't read version 2, and ask to be updated.
 
 Preferences are ordinary files in the vault: `.graphite/settings.json`, `.graphite/workspace.json` (the note you were in, open folders) and `.graphite/sync.json` (S3 details).
 
@@ -38,6 +77,6 @@ Each device writes only its own device file, and objects never change, so no two
 2. Merge. Version vectors show whether one version includes the other. If not, notes get a three-way merge by line and then by word; where both sides changed the same words, both are kept. An edit beats a deletion. Pictures keep both copies.
 3. Upload new objects, including a new index, then this device's file. Other devices see all of the changes or none.
 
-The one shared file, `vault.json`, changes only with the password. The highest revision wins, and only if it proves knowledge of the master key.
+The one shared file, `vault.json`, changes only with the password or the key. The highest revision wins, and only if it proves knowledge of the master key. A new key is [handled separately](#replacing-the-master-key).
 
 Objects no device has mentioned for 14 days are deleted from the bucket.

@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import type { DeviceInfo, SyncStatus } from '../shared/types.ts'
 import { WORKSPACE_PATH } from '../shared/types.ts'
-import { parseHeader } from './crypto.ts'
+import { parseHeader, UnknownKey } from './crypto.ts'
 import type { Remote } from './s3.ts'
 import { Unreachable } from './s3.ts'
 import { deviceKey, deviceOfKey, HEADER_KEY, objectKey, objectOfKey } from './store.ts'
@@ -146,6 +146,8 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
       } catch (e) {
         this.failures++
         if (e instanceof IdentityClash) this.opts.onClash?.()
+        // The new vault.json must be in the bucket, so the next try starts with it.
+        if (e instanceof UnknownKey) this.passes = 0
         if (e instanceof Unreachable) {
           this.offlineSince ??= Date.now()
           const tell = asked || Date.now() - this.offlineSince >= (this.opts.quietMs ?? 60_000)

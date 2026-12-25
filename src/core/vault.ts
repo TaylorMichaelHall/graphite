@@ -21,7 +21,7 @@ import type {
 import { SEARCH_LIMIT, WORKSPACE_PATH } from '../shared/types.ts'
 import * as c from './crypto.ts'
 import { mergeJson, mergeText } from './merge.ts'
-import { deviceKey, deviceOfKey, Folder, HEADER_KEY, objectKey, objectOfKey } from './store.ts'
+import { deviceKey, deviceOfKey, Folder, HEADER_KEY, NEXT_HEADER_KEY, objectKey, objectOfKey } from './store.ts'
 import type { Entry, Version } from './versions.ts'
 import { bump, commonBase, compare, joinVV, pin, strip, thin, unpurged } from './versions.ts'
 
@@ -52,6 +52,15 @@ export interface Manifest {
   peers?: Record<string, string>
 }
 
+/** Someone has to type the vault's password again before this device can go on syncing. */
+export class KeyReplaced extends Error {
+  constructor() {
+    super(
+      'This vault’s key was replaced on another device. Lock the vault, then unlock it with the new password. If nobody did that, vault.json in the bucket has been altered.',
+    )
+  }
+}
+
 export interface OpenOptions {
   deviceId: string
   deviceName: string
@@ -62,7 +71,7 @@ export interface OpenOptions {
 export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [paths: string[]] }> {
   readonly folder: Folder
   header: c.VaultHeader
-  private keys: c.VaultKeys
+  private keys: c.Keyring
   private files = new Map<string, Entry>()
   private rev = 0
   private updated = 0
@@ -80,7 +89,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
   readonly deviceId: string
   readonly deviceName: string
 
-  private constructor(root: string, header: c.VaultHeader, keys: c.VaultKeys, o: OpenOptions) {
+  private constructor(root: string, header: c.VaultHeader, keys: c.Keyring, o: OpenOptions) {
     super()
     this.folder = new Folder(root)
     this.header = header
@@ -104,11 +113,13 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
 
   static async open(root: string, password: string, o: OpenOptions): Promise<Vault> {
     await c.ready()
-    const raw = await new Folder(root).read(HEADER_KEY).catch((e: NodeJS.ErrnoException) => {
+    const folder = new Folder(root)
+    const raw = await folder.read(HEADER_KEY).catch((e: NodeJS.ErrnoException) => {
       throw e.code === 'ENOENT' ? new Error('There’s no vault in that folder.') : e
     })
-    const header = c.parseHeader(raw.toString('utf8'))
-    const v = new Vault(root, header, c.openHeader(header, password), o)
+    const mine = c.parseHeader(raw.toString('utf8'))
+    const next = await Vault.takeNewKey(folder, mine, password)
+    const v = new Vault(root, next?.header ?? mine, next?.keys ?? c.openHeader(mine, password), o)
     try {
       await v.load()
     } catch (e) {
@@ -116,6 +127,32 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
       throw e
     }
     return v
+  }
+
+  /** Switches to the key another device replaced ours with, if this is its password. */
+  private static async takeNewKey(folder: Folder, mine: c.VaultHeader, password: string) {
+    const raw = await folder.read(NEXT_HEADER_KEY).catch(() => null)
+    if (!raw) return null
+    let header: c.VaultHeader
+    let keys: c.Keyring
+    try {
+      header = c.parseHeader(raw.toString('utf8'))
+      keys = c.openHeader(header, password)
+    } catch {
+      return null // The old password still opens what's here.
+    }
+    // Without the key our files need, it's no use.
+    if (header.id !== mine.id || !keys.some((k) => c.verifyHeader(mine, k))) {
+      c.wipe(keys)
+      return null
+    }
+    // If the current key made ours, we switched before, and only this file was left behind.
+    const done = c.verifyHeader(mine, keys[0])
+    if (!done) await folder.write(HEADER_KEY, raw)
+    await folder.remove(NEXT_HEADER_KEY)
+    if (!done) return { header, keys }
+    c.wipe(keys)
+    return null
   }
 
   private async load() {
@@ -192,11 +229,16 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
       files: [...paths].flatMap((p) => (this.files.has(p) ? [[p, this.files.get(p)]] : [])),
       ...local,
     })
-    return c.seal(c.KIND_DEVICE, this.deviceId, await zip(json), this.keys)
+    const z = await zip(json)
+    if (this.keys.length > 1) return c.seal(c.KIND_DEVICE, this.deviceId, z, true, this.keys)
+    // Versions up to 0.2.1 can open this, and then ask to be updated. Gzip ignores the zeros.
+    const padded = new Uint8Array(c.paddedSize(z.length))
+    padded.set(z)
+    return c.sealV1(c.KIND_DEVICE, this.deviceId, padded, this.keys[0])
   }
 
   async decodeManifest(device: string, box: Uint8Array): Promise<Manifest> {
-    const json = JSON.parse(text.decode(await unzip(c.open(c.KIND_DEVICE, device, box, this.keys))))
+    const json = JSON.parse(text.decode((await this.unseal(c.KIND_DEVICE, device, box)).data))
     if (json.version !== 1 && json.version !== 2)
       throw new Error('Another device uses a newer version of Graphite. Update Graphite on this one.')
     return { ...json, index: json.index ?? null, files: new Map(json.files) }
@@ -250,25 +292,24 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
   }
 
   private async putObject(data: Uint8Array): Promise<string> {
-    const id = c.objectId(data, this.keys)
+    const id = c.objectId(data, this.keys[0])
     if (await this.folder.has(objectKey(id))) return id
     const small = async (d: Uint8Array) => {
       const z = await zip(d)
       return z.length < d.length ? z : null
     }
     const packed = data.length <= SAMPLE || (await small(data.subarray(0, SAMPLE))) ? await small(data) : null
-    const box = packed ? c.seal(c.KIND_PACKED, id, packed, this.keys) : c.seal(c.KIND_OBJECT, id, data, this.keys)
-    await this.folder.write(objectKey(id), box)
+    await this.folder.write(objectKey(id), c.seal(c.KIND_OBJECT, id, packed ?? data, !!packed, this.keys))
     return id
   }
 
-  private async openObject(id: string, box: Uint8Array): Promise<Uint8Array> {
-    if (box[4] !== c.KIND_PACKED) return c.open(c.KIND_OBJECT, id, box, this.keys)
-    return unzip(c.open(c.KIND_PACKED, id, box, this.keys))
+  private async unseal(kind: number, name: string, box: Uint8Array) {
+    const { data, packed, keys } = c.open(kind, name, box, this.keys)
+    return { data: packed ? await unzip(data) : data, keys }
   }
 
   private async getObject(id: string): Promise<Uint8Array> {
-    return this.openObject(id, await this.folder.read(objectKey(id)))
+    return (await this.unseal(c.KIND_OBJECT, id, await this.folder.read(objectKey(id)))).data
   }
 
   private async text(id: string): Promise<string> {
@@ -733,13 +774,15 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
         what:
           key === HEADER_KEY
             ? 'Key settings and the locked master key (the only file that isn’t encrypted)'
-            : dev
-              ? dev === this.deviceId
-                ? 'This device’s list of files and versions'
-                : 'Another device’s list of files and versions'
-              : id
-                ? (what.get(id) ?? 'Leftover, cleaned up when the vault is next opened')
-                : 'Not written by Graphite',
+            : key === NEXT_HEADER_KEY
+              ? 'New key settings from another device, waiting for their password (also not encrypted)'
+              : dev
+                ? dev === this.deviceId
+                  ? 'This device’s list of files and versions'
+                  : 'Another device’s list of files and versions'
+                : id
+                  ? (what.get(id) ?? 'Leftover, cleaned up when the vault is next opened')
+                  : 'Not written by Graphite',
       }
     })
   }
@@ -760,7 +803,16 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
   adoptHeader(h: c.VaultHeader): Promise<'adopted' | 'kept'> {
     return this.run(async () => {
       if (h.id !== this.header.id) throw new Error('The bucket holds a different vault. Use another prefix.')
-      if (!c.verifyHeader(h, this.keys)) throw new Error('vault.json in the bucket has been altered. Not syncing.')
+      const [key, ...older] = this.keys
+      if (!c.verifyHeader(h, key)) {
+        // Made with a key that has been replaced since, so ours goes back in its place.
+        if (older.some((k) => c.verifyHeader(h, k))) return 'kept'
+        if (h.version === 1) throw new Error('vault.json in the bucket has been altered. Not syncing.')
+        const json = JSON.stringify(h, null, 2) + '\n'
+        const had = await this.folder.read(NEXT_HEADER_KEY).catch(() => null)
+        if (had?.toString('utf8') !== json) await this.folder.write(NEXT_HEADER_KEY, json)
+        throw new KeyReplaced()
+      }
       const mine = this.header
       const newer = h.revision > mine.revision || (h.revision === mine.revision && h.mac > mine.mac)
       if (!newer) return 'kept'
@@ -799,7 +851,8 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
 
   /** Stores a downloaded object after checking it decrypts to what its name promises. */
   async receive(id: string, box: Uint8Array): Promise<void> {
-    if (c.objectId(await this.openObject(id, box), this.keys) !== id) throw new Error('A downloaded file is damaged.')
+    const { data, keys } = await this.unseal(c.KIND_OBJECT, id, box)
+    if (c.objectId(data, keys) !== id) throw new Error('A downloaded file is damaged.')
     await this.folder.write(objectKey(id), box)
   }
 
