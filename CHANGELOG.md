@@ -4,8 +4,6 @@ What changed in each version, for people who use Graphite. The top section becom
 
 ## Unreleased
 
-## Unreleased
-
 - Weak wifi no longer causes flashes of "Sync problem". Graphite gives connections more time and quietly tries again, and only mentions it, without alarm, once it's been offline for a minute.
 - Setting up from S3 carries on after a dropped connection instead of starting over, and shows how far along it is.
 - Fewer requests to your bucket: opening notes no longer syncs by itself, checks are rarer while you're away from the app, and the sidebar no longer says "Syncing…" just to look for changes.
