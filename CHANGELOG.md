@@ -4,7 +4,7 @@ What changed in each version, for people who use Graphite. The top section becom
 
 ## Unreleased
 
-Coming from 0.3.0, nothing needs converting, and you can update your devices one at a time. Two things work fully only once they all have this version: replacing the encryption key, and the fix for lines appearing twice.
+Coming from 0.3.0, nothing needs converting, and you can update your devices one at a time. The fix for lines appearing twice works fully once they all have this version.
 
 **New**
 
