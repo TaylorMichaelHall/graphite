@@ -9,7 +9,7 @@ Point it at a bucket and your notes stay in step on every device. There's no Syn
 ![A daily note in Graphite, with the calendar and file list beside it](docs/screenshot.png)
 
 > [!WARNING]
-> Graphite is alpha software and hasn't been independently audited. Keep a backup of anything you can't lose: **Settings → Vault → Export → Encrypted archive** makes one that opens without Graphite.
+> Graphite is alpha software and hasn't been independently audited. Keep a backup of anything you can't lose: **Settings → Vault → Backups** makes one every day, and **Export → Encrypted archive** makes one that opens without Graphite.
 
 ## Encrypted sync, built in
 
@@ -46,6 +46,7 @@ To run it from source, with Node 24 or later:
 - **On this day.** Each daily note lists what you wrote on the same date in earlier years.
 - **Vaults.** Each is a folder protected by a master password. Lock with Ctrl+L, after inactivity, or on sleep.
 - **History** for every note, and a **trash** that keeps deleted notes until you empty it. Deleting forever also erases a note's earlier versions, on every device that syncs.
+- **Automatic backups.** Once a day while it's unlocked, the vault is copied to a folder you choose, still encrypted. The last 7 days with a backup are kept, and one for each of 6 months. Files that didn't change are shared between backups where the drive supports that (exFAT and FAT don't). To restore one, copy it off the backup drive and choose **Open a folder** on the lock screen.
 - **Unused media.** Settings → Vault lists pictures, recordings, videos and PDFs that no note uses, to look through and move to the trash.
 - **Import** a folder of markdown, keeping its subfolders, pictures and note dates. From an Obsidian vault, its daily note folder, date format, template and attachment settings come too. **Export** a note, folder or vault as Markdown, web pages, PDF, Word or JSON, as an encrypted `.7z` of plain Markdown files that opens without Graphite (`7z x file.7z`), or as a backup of the vault itself.
 - **A file list for thousands of notes.** Pick several with Shift or Ctrl, drag them into folders, sort by name or date, or use the keyboard.
@@ -79,6 +80,7 @@ Graphite can't control everything around it:
 - The system may swap memory to disk. Use encrypted swap or zram (Fedora's default).
 - Exports are readable by design, except the Graphite backup and the encrypted archive. The archive uses 7-Zip’s AES-256, with file names encrypted. Its password protection is weaker against guessing than the vault’s, so give it a long password of its own.
 - Changing the password doesn't affect old copies of `vault.json`, which still open with the old password, and can unlock new writing too. After losing a computer or leaking the password, tick **Also replace the encryption key** when you change it, and make new S3 keys. What was written before stays readable to whoever has the old key.
+- Backups keep what they had when they were made: notes you've since deleted forever, and the password and key of that time. They go as newer ones replace them, or delete them yourself.
 - There is no password recovery.
 
 The vault format is described in [docs/FORMAT.md](docs/FORMAT.md).

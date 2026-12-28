@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Api } from '../shared/api.ts'
 import { DAILY_FORMATS, dailyPath, parseFormat } from '../shared/daily.ts'
-import type { DeviceInfo, Settings as S, S3Config, SyncStatus } from '../shared/types.ts'
+import type { BackupStatus, DeviceInfo, Settings as S, S3Config, SyncStatus } from '../shared/types.ts'
 import { Appearance } from './Appearance.tsx'
 import { api, on } from './api.ts'
 import { emptyS3, S3Fields } from './S3Fields.tsx'
@@ -24,6 +24,7 @@ interface Props {
   showHidden: boolean
   setShowHidden: (v: boolean) => void
   sync: SyncStatus
+  backup: BackupStatus | null
   version: string
   onDailyFormat: (format: string) => Promise<void>
   onExport: () => void
@@ -478,7 +479,65 @@ export function describeSync(s: SyncStatus): string {
   return s.lastSync ? `Synced ${ago(s.lastSync)}` : 'Connecting…'
 }
 
-function VaultPane({ settings: s, change, onExport, onImport, onUnused, showHidden, setShowHidden, version }: Props) {
+function Backups({ status: b }: { status: BackupStatus }) {
+  const [error, setError] = useState('')
+  const act = (what: () => Promise<void>) => () => {
+    setError('')
+    what().catch((e) => setError((e as Error).message))
+  }
+  return (
+    <>
+      <h3>Backups</h3>
+      <p>
+        While the vault is unlocked, Graphite copies it to another folder once a day, still encrypted. It keeps the last
+        7 days with a backup and one for each of 6 months. To go back to one, copy it somewhere else and choose “Open a
+        folder” on the lock screen.
+      </p>
+      {b.folder ? (
+        <>
+          <p className="path">{b.folder}</p>
+          <p role="status">
+            {b.running
+              ? 'Backing up…'
+              : b.last
+                ? `Backed up ${ago(b.last)}`
+                : b.error
+                  ? 'No backup yet'
+                  : 'Starting soon'}
+          </p>
+        </>
+      ) : (
+        <p>Best on another drive, in case this one fails.</p>
+      )}
+      {(error || (b.error && !b.running)) && (
+        <p className="error" role="alert">
+          {error || `The last try failed. ${b.error}`}
+        </p>
+      )}
+      <div className="actions start">
+        {b.folder && (
+          <button disabled={b.running} onClick={act(api.backUpNow)}>
+            Back up now
+          </button>
+        )}
+        <button onClick={act(api.chooseBackups)}>{b.folder ? 'Change folder…' : 'Choose a folder…'}</button>
+        {b.folder && <button onClick={act(api.stopBackups)}>Turn off</button>}
+      </div>
+    </>
+  )
+}
+
+function VaultPane({
+  backup,
+  settings: s,
+  change,
+  onExport,
+  onImport,
+  onUnused,
+  showHidden,
+  setShowHidden,
+  version,
+}: Props) {
   const [stored, setStored] = useState<ReturnType<Api['storedFiles']> | null>(null)
   const [progress, setProgress] = useState('')
   const [pw, setPw] = useState({ old: '', next: '', again: '' })
@@ -486,7 +545,7 @@ function VaultPane({ settings: s, change, onExport, onImport, onUnused, showHidd
   const [changing, setChanging] = useState(false)
   const [changed, setChanged] = useState<{ text: string; error: boolean } | null>(null)
   const load = () => void api.storedFiles().then(setStored)
-  useEffect(load, [])
+  useEffect(load, [backup?.folder])
   useEffect(
     () => on('progress', (x) => setProgress(x ? `${x.label} ${x.done}${x.total ? ` of ${x.total}` : ''}` : '')),
     [],
@@ -544,6 +603,8 @@ function VaultPane({ settings: s, change, onExport, onImport, onUnused, showHidd
         </span>
         <button onClick={onUnused}>Review…</button>
       </div>
+
+      {backup && <Backups status={backup} />}
 
       <h3>Import and export</h3>
       <div className="setting">

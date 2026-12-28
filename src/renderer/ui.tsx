@@ -257,7 +257,13 @@ export function ago(t: number, now = Date.now()): string {
   const d = new Date(t)
   const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   if (d.toDateString() === new Date(now).toDateString()) return `today at ${time}`
-  return `${d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric' })} at ${time}`
+  return `${shortDate(t, now)} at ${time}`
+}
+
+export function shortDate(t: number, now = Date.now()): string {
+  const d = new Date(t)
+  const year = d.getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric'
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short', year })
 }
 
 export const bytes = (n: number) =>

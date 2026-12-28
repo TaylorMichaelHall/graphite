@@ -75,6 +75,12 @@ Version 1, written by Graphite 0.2.1 and earlier, has no `index` and always list
 
 Preferences are ordinary files in the vault: `.graphite/settings.json`, `.graphite/workspace.json` (the note you were in, open folders) and `.graphite/sync.json` (S3 details).
 
+## Backups
+
+An automatic backup is a copy of the whole vault folder, with one more file, `backup.json`, that isn't encrypted: `{"format": "graphite-backup", "vault": <vault id>, "time": <milliseconds>}`. Graphite only ever clears out folders with that file and the same vault ID. Opening a backup removes the file, which makes it a vault like any other. It's never in the bucket.
+
+Objects may be hard links shared between backups, so replace files there, and never write into them.
+
 ## Sync
 
 Each device writes only its own device file, and objects never change, so no two devices write the same thing. Conditional writes aren't needed.

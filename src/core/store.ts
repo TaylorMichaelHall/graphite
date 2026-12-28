@@ -44,6 +44,12 @@ export function deviceOfKey(key: string): string | null {
   return key.match(/^devices\/([0-9a-f]{8,32})\.gph$/)?.[1] ?? null
 }
 
+/**
+ * Marks a vault folder as a backup, until someone opens it: from then on it's a
+ * vault with changes of its own, and clearing out old backups leaves it alone.
+ */
+export const BACKUP_MARK = 'backup.json'
+
 /** Whether a folder is an encrypted vault, not just one with a file called vault.json in it. */
 export async function isVault(dir: string): Promise<boolean> {
   const inside = (p: string) => readdir(path.join(dir, p)).catch(() => [] as string[])

@@ -299,6 +299,7 @@ aside > header strong {
 aside > footer {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   padding: 5px 8px 5px 10px;
   border-top: 1px solid var(--line);
 }
@@ -312,6 +313,9 @@ aside > footer {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sync.late {
+  flex-basis: 100%;
 }
 .sync.error {
   color: var(--danger);

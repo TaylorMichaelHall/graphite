@@ -3,6 +3,7 @@ import type { TagInfo } from './tags.ts'
 import type {
   AppState,
   Backlink,
+  BackupStatus,
   DeletedInfo,
   DeviceInfo,
   ExportRequest,
@@ -73,6 +74,12 @@ export interface Api {
   devices(): DeviceInfo[]
   forgetDevice(id: string): void
 
+  backupStatus(): BackupStatus
+  /** Asks for a folder to keep daily backups in, and makes the first. */
+  chooseBackups(): void
+  backUpNow(): void
+  stopBackups(): void
+
   changePassword(current: string, next: string): void
   /** Changes the password, and gives the vault a new master key. */
   replaceKey(current: string, next: string): void
@@ -90,6 +97,7 @@ export interface Events {
   files: string[]
   sync: SyncStatus
   settings: Settings
+  backup: BackupStatus
   /** Save anything unsaved, then call flushed(). */
   flush: null
   progress: { label: string; done: number; total: number | null } | null

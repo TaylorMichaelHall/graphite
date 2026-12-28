@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { base, cleanup, editorText, everyFile, launch as start } from './driver.mjs'
 import { pdf, wav } from './samples.mjs'
@@ -235,7 +235,8 @@ async function editing() {
   await page.click('.settings nav >> text="Vault"')
   await page.click('.setting >> text="Review…"')
   await page.waitForSelector('.trash [role=option]')
-  assert.deepEqual(await page.locator('.trash [role=option] strong').allInnerTexts(), ['spare.png'])
+  // Rows are drawn once they're in view, and have no innerText before that.
+  assert.deepEqual(await page.locator('.trash [role=option] strong').allTextContents(), ['spare.png'])
   await page.click('.trash [role=option]')
   await until('picture', () => page.evaluate(() => document.querySelector('.picture-preview img')?.naturalWidth === 1))
   await shot(page, 'unused')
@@ -1689,7 +1690,77 @@ async function playing() {
   await d.close()
 }
 
+async function backingUp() {
+  const d = await launch('backing-up')
+  const { page } = d
+  await create(d)
+  await call(page, 'createNote', 'Plan.md', 'XYZZYBACKUP one')
+  const folder = path.join(base, 'backups')
+  await mkdir(folder)
+  const answer = (p) =>
+    d.app.evaluate(({ dialog }, p) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] })
+    }, p)
+  await page.keyboard.press('Control+,')
+  await page.click('.settings nav >> text="Vault"')
+  const pane = page.locator('.settings .pane')
+
+  await answer(d.vault)
+  await page.click('.settings >> text="Choose a folder…"')
+  await until('refused', async () => (await pane.innerText()).includes('inside the vault’s own folder'))
+  await answer(folder)
+  await page.click('.settings >> text="Choose a folder…"')
+  await until('first backup', async () => (await pane.innerText()).includes('Backed up just now'))
+  await page.locator('.settings h3 >> text="Backups"').scrollIntoViewIfNeeded()
+  await shot(page, 'backups')
+  const [first] = await readdir(folder)
+  assert.match(first, /^vault backup \d{4}-\d\d-\d\d \d\d\.\d\d$/)
+
+  // Nothing new, so nothing to do. Then a change, which takes today's place.
+  await call(page, 'backUpNow')
+  assert.deepEqual(await readdir(folder), [first])
+  await call(page, 'createNote', 'Later.md', 'XYZZYBACKUP two')
+  await call(page, 'backUpNow')
+  const [second, ...more] = await readdir(folder)
+  assert.deepEqual(more, [])
+  assert.notEqual(second, first)
+  for (const [p, data] of await everyFile(folder))
+    assert(!/XYZZY|Plan|Later/.test(p + data.toString('latin1')), `readable backup: ${p}`)
+
+  // The drive goes away, and comes back.
+  await rename(folder, `${folder}-away`)
+  await page.click('.settings >> text="Back up now"')
+  await until('problem', async () => (await pane.innerText()).includes('The folder isn’t there'))
+  await shot(page, 'backups-failed')
+  await assert.rejects(readdir(folder), 'no folder is made in its place')
+  await rename(`${folder}-away`, folder)
+  await page.click('.settings >> text="Back up now"')
+  await until('fine again', async () => !(await pane.innerText()).includes('The folder isn’t there'))
+  assert.deepEqual(d.errors, [])
+  await d.close()
+
+  // Another computer, with only the backup.
+  const other = await launch('restoring')
+  await call(other.page, 'unlock', path.join(folder, second), PASSWORD)
+  assert.equal(await text(other.page, 'Plan.md'), 'XYZZYBACKUP one')
+  assert.equal(await text(other.page, 'Later.md'), 'XYZZYBACKUP two')
+  assert(!(await readdir(path.join(folder, second))).includes('backup.json'), 'it’s a vault of its own now')
+  await other.close()
+
+  // Being told, once it hasn't worked for a while.
+  const file = path.join(d.config, 'vaults.json')
+  const known = JSON.parse(await readFile(file, 'utf8'))
+  Object.assign(known.vaults[0].backup, { folder: `${folder}-gone`, last: Date.now() - 9 * 86400e3 })
+  await writeFile(file, JSON.stringify(known))
+  const again = await launch('backing-up')
+  await unlock(again)
+  await again.page.waitForSelector('.sync.late', { timeout: 20_000 })
+  await shot(again.page, 'backups-late')
+  await again.close()
+}
+
 const all = {
+  backingUp,
   playing,
   remembering,
   tabbing,

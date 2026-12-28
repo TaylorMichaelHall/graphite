@@ -156,6 +156,16 @@ export interface DeletedInfo {
   time: number
 }
 
+export interface BackupStatus {
+  /** Where backups go, or null if there are none. */
+  folder: string | null
+  last: number | null
+  running: boolean
+  error: string | null
+  /** It's failed for so long that it's worth mentioning. */
+  late: boolean
+}
+
 export interface SyncStatus {
   /** Offline is the connection's fault and fixes itself. An error needs someone to look. */
   state: 'off' | 'idle' | 'syncing' | 'offline' | 'error'

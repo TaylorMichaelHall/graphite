@@ -217,6 +217,15 @@ const api: Handlers = {
   devices: () => open().devices(),
   forgetDevice: async (id) => void (await open().forgetDevice(id)),
 
+  backupStatus: () => open().backups.status(),
+  chooseBackups: async () => {
+    const s = open()
+    const dir = await pick({ title: 'Choose a folder for backups', properties: ['openDirectory', 'createDirectory'] })
+    if (dir) await s.backups.use(dir)
+  },
+  backUpNow: () => open().backups.run(),
+  stopBackups: () => open().backups.use(null),
+
   changePassword: (a, b) => open().vault.changePassword(a, b),
   replaceKey: (a, b) => open().replaceKey(a, b),
   obsidianVaults: () => findVaults(homedir(), app.getPath('appData')),
@@ -241,7 +250,13 @@ const api: Handlers = {
     root: open().vault.folder.root,
     files: await open().vault.describe(),
     outside: [
-      { path: config.file, what: 'Where your vaults are, this device’s ID in each, and the window size' },
+      {
+        path: config.file,
+        what: 'Where your vaults are, and their backups, this device’s ID in each, and the window size',
+      },
+      ...[open().backups.status().folder].flatMap((f) =>
+        f ? [{ path: f, what: 'Backups of this vault, encrypted like the vault itself' }] : [],
+      ),
       {
         path: app.getPath('sessionData'),
         what:

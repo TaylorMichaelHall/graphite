@@ -4,8 +4,8 @@ import { hostname } from 'node:os'
 import { writeAtomic } from '../core/store.ts'
 
 /**
- * The one file kept outside a vault. It only says where your vaults are and
- * how this computer identifies itself to them; it holds no notes, names or keys.
+ * The one file kept outside a vault. It only says where your vaults
+ * and their backups are, and how this computer identifies itself to them; it holds no notes, names or keys.
  */
 export interface KnownVault {
   path: string
@@ -14,6 +14,17 @@ export interface KnownVault {
   host: string
   /** Last revision this device uploaded, to notice a vault restored from a backup. */
   pushedRev: number
+  /** Where this computer keeps its backups of the vault. */
+  backup?: {
+    folder: string
+    /** When that was chosen. */
+    since: number
+    /** When the folder last had everything in it. */
+    last: number | null
+    /** The latest backup's own time, and what the vault was like then. */
+    made: number | null
+    state: string
+  }
 }
 
 interface ConfigFile {

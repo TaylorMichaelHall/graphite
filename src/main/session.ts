@@ -5,7 +5,7 @@ import path from 'node:path'
 import * as crypto from '../core/crypto.ts'
 import * as obsidian from '../core/obsidian.ts'
 import { S3, testRemote, Unreachable } from '../core/s3.ts'
-import { deviceKey, HEADER_KEY, isVault, writeAtomic } from '../core/store.ts'
+import { BACKUP_MARK, deviceKey, HEADER_KEY, isVault, writeAtomic } from '../core/store.ts'
 import { Syncer } from '../core/sync.ts'
 import { Vault } from '../core/vault.ts'
 import type { Events } from '../shared/api.ts'
@@ -13,6 +13,7 @@ import { cleanFolder, dateOfDaily } from '../shared/daily.ts'
 import { normalizePath } from '../shared/paths.ts'
 import type { ImportResult, S3Config, Settings, SyncStatus, Workspace } from '../shared/types.ts'
 import { DEFAULT_SETTINGS, DEFAULT_WORKSPACE, SETTINGS_PATH, SYNC_PATH, WORKSPACE_PATH } from '../shared/types.ts'
+import { Backups } from './backups.ts'
 import type { Config, KnownVault } from './config.ts'
 
 type Send = <K extends keyof Events>(name: K, value: Events[K]) => void
@@ -22,6 +23,7 @@ const OFF: SyncStatus = { state: 'off', pending: false, lastSync: null, progress
 
 /** An unlocked vault, along with its sync and preferences. */
 export class Session {
+  readonly backups: Backups
   private syncer: Syncer | null = null
   private abort: AbortController | null = null
   private syncKey = ''
@@ -35,6 +37,7 @@ export class Session {
     private send: Send,
   ) {
     vault.on('change', this.onChange)
+    this.backups = new Backups(vault, entry, config, (s) => send('backup', s))
   }
 
   static async create(dir: string, password: string, config: Config, send: Send) {
@@ -62,6 +65,8 @@ export class Session {
       config.renew(v)
       vault = await Vault.open(dir, password, { deviceId: v.deviceId, deviceName: hostname() })
     }
+    // Whoever opens a backup makes it a vault of its own, which is never cleared out.
+    await rm(path.join(dir, BACKUP_MARK), { force: true })
     await config.save()
     const s = new Session(vault, v, config, send)
     await s.startSync()
@@ -110,10 +115,12 @@ export class Session {
   }
 
   async close(finalSync: boolean) {
+    const backedUp = this.backups.close()
     if (finalSync && this.syncer?.unsent()) {
       await Promise.race([this.syncer.sync().catch(() => {}), new Promise((r) => setTimeout(r, 6000))])
     }
     await this.stopSync()
+    await backedUp
     await this.vault.close()
   }
 

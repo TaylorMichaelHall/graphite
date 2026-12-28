@@ -6,6 +6,7 @@ import { filesIn, outermost, planMove } from '../shared/moves.ts'
 import { basename, checkName, dirname, isMarkdown, join, titleOf } from '../shared/paths.ts'
 import type {
   AppState,
+  BackupStatus,
   DeletedInfo,
   ExportScope,
   FileSort,
@@ -33,7 +34,7 @@ import type { How, Tabs } from './tabs.ts'
 import { activeTab, blankTab, closeTabs, moveTab, newTabs, openIn, renameIn, replaceIn, stepTab } from './tabs.ts'
 import { Unused } from './Unused.tsx'
 import type { MenuItem } from './ui.tsx'
-import { ask, ContextMenu, Icon, IconButton, isMac, mod } from './ui.tsx'
+import { ask, ContextMenu, Icon, IconButton, isMac, mod, shortDate } from './ui.tsx'
 
 type Overlay =
   | { kind: 'open' }
@@ -52,6 +53,7 @@ export function Shell({ app }: { app: AppState }) {
   const [index, setIndex] = useState<Files>(files.current)
   const [settings, setSettings] = useState<S>(null!)
   const [ws, setWs] = useState<Workspace>(null!)
+  const [backup, setBackup] = useState<BackupStatus | null>(null)
   const [sync, setSync] = useState<SyncStatus>({
     state: 'off',
     pending: false,
@@ -240,6 +242,7 @@ export function Shell({ app }: { app: AppState }) {
       }
       setTabs(start)
       setSync(await api.syncStatus())
+      setBackup(await api.backupStatus())
       setReady(true)
     })().catch(fail)
 
@@ -250,6 +253,7 @@ export function Shell({ app }: { app: AppState }) {
         timer = setTimeout(() => void refresh().catch(() => {}), 60)
       }),
       on('sync', setSync),
+      on('backup', setBackup),
       on('settings', (saved) => {
         const s = { ...saved, ...pendingPatch.current }
         setSettings(s)
@@ -672,6 +676,15 @@ export function Shell({ app }: { app: AppState }) {
             />
           </section>
           <footer>
+            {backup?.late && (
+              <button
+                className="sync error late"
+                title={backup.error ?? ''}
+                onClick={() => setOverlay({ kind: 'settings', tab: 'vault' })}
+              >
+                {backup.last ? `No backup since ${shortDate(backup.last)}` : 'Backups aren’t working'}
+              </button>
+            )}
             <button
               className={`sync ${sync.state}`}
               title={sync.error ?? (sync.state === 'off' ? 'Set up sync' : 'Sync now')}
@@ -872,6 +885,7 @@ export function Shell({ app }: { app: AppState }) {
           setTab={(tab) => setOverlay({ kind: 'settings', tab })}
           settings={settings}
           sync={sync}
+          backup={backup}
           version={app.version}
           onClose={overlayClose}
           change={changeSettings}

@@ -4,6 +4,7 @@ What changed in each version, for people who use Graphite. The top section becom
 
 ## Unreleased
 
+- **Automatic backups.** Choose a folder in Settings → Vault → Backups, ideally on another drive, and Graphite copies the vault there once a day, still encrypted. It keeps the last 7 days and 6 months, and tells you if it hasn't managed for a week. A backup is an ordinary vault folder that opens with your password.
 - **Play sound and video, and read PDFs,** without saving an unencrypted copy first. `![[recording.m4a]]` and `![[film.mp4]]` show a player in the note, which keeps playing while you write or look at another tab, and the vault doesn't lock while it plays. Click a PDF to read it, zoom, and copy its text.
 - **On this day.** Under each daily note, see what you wrote on the same date in earlier years. Click one to open it. You can turn this off in Settings → Daily notes.
 - **Replace the encryption key**, for a lost computer or a leaked password. Tick “Also replace the encryption key” when you change your password in Settings → Vault, and nothing you write afterwards can be read with the old one. Your other devices need the new password before they sync again, and have to run 0.3.0 or later.

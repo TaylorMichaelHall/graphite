@@ -22,7 +22,16 @@ import type {
 import { SEARCH_LIMIT, WORKSPACE_PATH } from '../shared/types.ts'
 import * as c from './crypto.ts'
 import { mergeJson, mergeText } from './merge.ts'
-import { deviceKey, deviceOfKey, Folder, HEADER_KEY, NEXT_HEADER_KEY, objectKey, objectOfKey } from './store.ts'
+import {
+  BACKUP_MARK,
+  deviceKey,
+  deviceOfKey,
+  Folder,
+  HEADER_KEY,
+  NEXT_HEADER_KEY,
+  objectKey,
+  objectOfKey,
+} from './store.ts'
 import type { Entry, Version, VV } from './versions.ts'
 import { bump, commonBases, compare, joinVV, pin, strip, thin, unpurged } from './versions.ts'
 
@@ -1080,16 +1089,26 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     for (const id of Object.keys(this.peers)) if (!devices.includes(id)) await this.keepIndex(id, null)
   }
 
+  /**
+   * What's in the vault folder at one moment, for a backup: the files that
+   * change, and the names of the objects they need, which never do.
+   */
+  contents(): Promise<{ small: Map<string, Uint8Array>; objects: string[] }> {
+    return this.run(async () => {
+      const small = new Map<string, Uint8Array>()
+      const objects: string[] = []
+      for (const { key } of await this.folder.list()) {
+        if (objectOfKey(key)) objects.push(key)
+        else if (key !== BACKUP_MARK && !/(^|\/)\.tmp-/.test(key)) small.set(key, await this.folder.read(key))
+      }
+      return { small, objects }
+    })
+  }
+
   /** Every file in the vault folder, for a backup. */
   async copy(): Promise<Map<string, Uint8Array>> {
-    const out = new Map<string, Uint8Array>()
-    // The device files come first, with nothing being saved, so every index they need is on the list.
-    const rest = await this.run(async () => {
-      const keys = (await this.folder.list()).map((f) => f.key).filter((k) => !/(^|\/)\.tmp-/.test(k))
-      for (const k of keys) if (deviceOfKey(k)) out.set(k, await this.folder.read(k))
-      return keys.filter((k) => !out.has(k))
-    })
-    for (const k of rest) out.set(k, await this.folder.read(k))
+    const { small: out, objects } = await this.contents()
+    for (const k of objects) out.set(k, await this.folder.read(k))
     return out
   }
 
