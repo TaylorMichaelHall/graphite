@@ -6,10 +6,13 @@ What changed in each version, for people who use Graphite. The top section becom
 
 - **Automatic backups.** Choose a folder in Settings → Vault → Backups, ideally on another drive, and Graphite copies the vault there once a day, still encrypted. It keeps the last 7 days and 6 months, and tells you if it hasn't managed for a week. A backup is an ordinary vault folder that opens with your password.
 - **Hear about new versions.** If you say yes, Graphite asks GitHub once a day whether there's a newer version and shows a line in the sidebar that links to it. It's off until you choose, sends nothing about you or your notes, and never downloads anything itself. Change it in Settings → Vault → Updates.
+- **Copy a code block** with the button that appears in its corner when you point at it.
+- Typing three backticks to start a code block adds the closing ones on the line below. In a quote or list, Enter now keeps the code in there with it.
 - **Play sound and video, and read PDFs,** without saving an unencrypted copy first. `![[recording.m4a]]` and `![[film.mp4]]` show a player in the note, which keeps playing while you write or look at another tab, and the vault doesn't lock while it plays. Click a PDF to read it, zoom, and copy its text.
 - **On this day.** Under each daily note, see what you wrote on the same date in earlier years. Click one to open it. You can turn this off in Settings → Daily notes.
 - **Replace the encryption key**, for a lost computer or a leaked password. Tick “Also replace the encryption key” when you change your password in Settings → Vault, and nothing you write afterwards can be read with the old one. Your other devices need the new password before they sync again, and have to run 0.3.0 or later.
 - **Unused media.** Settings → Vault → Unused media lists the pictures, recordings, videos and PDFs that no note uses, so you can look at them and move them to the trash.
+- Fixed selected text not looking selected in code blocks, inline code, highlights and properties.
 - Fixed a line sometimes appearing twice, in its older and newer form, when two devices synced the same note at the same moment and one of them kept writing.
 - Fixed adding a picture with the same name as one in another folder, which could show the wrong picture in a note. The new one now gets a number.
 - Renaming or moving a picture or note also updates links written as `![text](path)` and `[text](path)`. Before, only `[[links]]` were updated.

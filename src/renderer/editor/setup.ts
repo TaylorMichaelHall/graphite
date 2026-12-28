@@ -26,6 +26,7 @@ import { dirname, isHidden, isMarkdown } from '../../shared/paths.ts'
 import { TAG_NAME } from '../../shared/tags.ts'
 import { api } from '../api.ts'
 import { files } from '../files.ts'
+import { closeFences, fenceEnter } from './code.ts'
 import { folding } from './fold.ts'
 import type { PreviewHost } from './preview.ts'
 import { livePreview, previewHost } from './preview.ts'
@@ -267,6 +268,7 @@ export function editorSetup(o: SetupOptions): Extension {
     markdown({ base: markdownLanguage, codeLanguages: findLanguage, extensions: journalSyntax, addKeymap: false }),
     markdownLanguage.data.of({ closeBrackets: { brackets: ['(', '['] } }),
     closeBrackets(),
+    closeFences,
     // Before autocompletion, whose own Enter is just as high.
     Prec.highest(
       keymap.of([
@@ -299,6 +301,7 @@ export function editorSetup(o: SetupOptions): Extension {
         { key: 'Mod-Shift-x', run: toggle('~~') },
         { key: 'Mod-k', run: link },
         { key: 'Mod-Enter', run: toggleTask },
+        { key: 'Enter', run: fenceEnter },
         ...markdownKeymap,
       ]),
     ),

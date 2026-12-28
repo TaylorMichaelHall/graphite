@@ -37,7 +37,7 @@ To run it from source, with Node 24 or later:
 - **Links.** `[[Title]]`, `[[Title#Heading|shown text]]`, `![[picture.png]]`, completion, backlinks. Renaming a note updates links to it.
 - **Embedded notes.** `![[Note]]` or `![[Note#Heading]]` on its own line shows that note, or part of it, in place.
 - **Sound, video and PDFs.** `![[recording.m4a]]` and `![[film.mp4]]` play in the note. PDFs open in Graphite. They're decrypted only in memory.
-- **Code blocks** are colored for over 140 languages, in exports too.
+- **Code blocks** are colored for over 140 languages, in exports too. Typing ` ``` ` adds the closing line, and a button in the corner copies the code.
 - **Callouts, footnotes and tags** as in Obsidian: `> [!tip]`, closed ones with `[!tip]-`, `[^1]` and `^[inline]`, nested `#work/ideas`, and tags in a note's properties. Tags complete as you type (Tab picks one), and there's a list of them all.
 - **Tabs.** Ctrl+click or middle-click a note, link, day or search result to open it in a new one. They're still there after you lock and unlock.
 - **Outline and folding.** A panel beside the note lists its headings. Fold headings and list items with the arrows beside them; they stay folded next time.

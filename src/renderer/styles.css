@@ -968,6 +968,11 @@ main {
 .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
+/* It's normally drawn behind the text, where the backgrounds of code, highlights and properties cover it. */
+.cm-editor .cm-selectionLayer {
+  z-index: 1 !important;
+  pointer-events: none;
+}
 .cm-editor .cm-placeholder {
   color: var(--lead);
   opacity: 0.75;
@@ -1248,6 +1253,29 @@ main {
 }
 .cm-line.cm-block.first.last {
   border-radius: 6px;
+}
+.cm-line.cm-block.first {
+  position: relative;
+}
+.cm-copy button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+  display: flex;
+  padding: 5px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--desk);
+  color: var(--lead);
+  opacity: 0;
+}
+.cm-copy.near button,
+.cm-copy button:hover {
+  opacity: 1;
+}
+.cm-copy button:hover {
+  color: var(--ink);
 }
 .cm-lang {
   color: var(--lead);

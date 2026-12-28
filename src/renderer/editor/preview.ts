@@ -14,6 +14,7 @@ import { cutPart, EMBED_DEPTH, EMBED_LINE, embedKey } from '../../shared/parts.t
 import { isImage, isMarkdown } from '../../shared/paths.ts'
 import { findTags } from '../../shared/tags.ts'
 import type { Players } from '../media.ts'
+import { CopyCode, copyOnHover } from './code.ts'
 import { Embed } from './embed.ts'
 
 export interface PreviewHost {
@@ -690,6 +691,7 @@ function build(view: EditorView): DecorationSet {
         eachLine(from, to, (l, i, last) =>
           addLine(l.from, 'cm-block', ...(i === 0 ? ['first'] : []), ...(last ? ['last'] : [])),
         )
+        out.push(Decoration.widget({ widget: new CopyCode(), side: 1 }).range(s.doc.lineAt(from).to))
         for (const m of marks) {
           const line = s.doc.lineAt(m.from)
           if (active) out.push(mark('cm-syntax').range(m.from, line.to))
@@ -823,4 +825,4 @@ function isBeingEdited(view: EditorView, el: HTMLElement): boolean {
   return touches(view.state, from, to)
 }
 
-export const livePreview: Extension = [focused, flipped, blocks, preview]
+export const livePreview: Extension = [focused, flipped, blocks, preview, copyOnHover]

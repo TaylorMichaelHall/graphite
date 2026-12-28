@@ -1824,7 +1824,107 @@ async function updating() {
   await d.close()
 }
 
+async function coding() {
+  const d = await launch('coding')
+  const { page } = d
+  await create(d)
+  await call(page, 'createNote', 'Code.md', '')
+  await call(page, 'createNote', 'Shows it.md', '![[Code]]\n\nend')
+  await until('listed', () => page.locator('.tree .row', { hasText: 'Shows it' }).count())
+  await openNote(page, 'Code')
+  await page.click('.cm-content')
+
+  // Three backticks make a whole block, ready to type in.
+  await page.keyboard.type('```')
+  assert.equal(await editorText(page), '```\n```')
+  await shot(page, 'code-typed')
+  await page.keyboard.type('js\nconst a = 1\n\nconst b = 2')
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type('\n\nBetween\n\n> ```\nquoted')
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type('\n\nThe end')
+  const whole = '```js\nconst a = 1\n\nconst b = 2\n```\n\nBetween\n\n> ```\n> quoted\n> ```\n\nThe end'
+  assert.equal(await editorText(page), whole)
+
+  // The button shows for the block the mouse is over, wherever in it that is.
+  const buttons = page.locator('.cm-copy button')
+  const seen = () => buttons.evaluateAll((all) => all.map((b) => getComputedStyle(b).opacity).join())
+  const copied = () => d.app.evaluate(({ clipboard }) => clipboard.readText())
+  await page.locator('.cm-line', { hasText: 'Between' }).hover()
+  assert.equal(await seen(), '0,0')
+  await page.locator('.cm-line', { hasText: 'const b' }).hover()
+  await until('first', async () => (await seen()) === '1,0')
+  await shot(page, 'code-hover')
+  await buttons.first().click()
+  await until('copied', async () => (await copied()) === 'const a = 1\n\nconst b = 2')
+  assert.equal(await buttons.first().getAttribute('title'), 'Copied')
+  await shot(page, 'code-copied')
+  await page.locator('.cm-line', { hasText: 'quoted' }).hover()
+  await until('second', async () => (await seen()) === '0,1')
+  await buttons.last().click()
+  await until('copied from a quote', async () => (await copied()) === 'quoted')
+  await page.locator('.today-button').hover()
+  await until('none', async () => (await seen()) === '0,0')
+  assert.equal(await editorText(page), whole, 'copying changes nothing')
+  await until('saved', async () => (await text(page, 'Code.md')) === whole)
+
+  // Dragging over things with a background of their own selects them, and it can be seen.
+  await call(
+    page,
+    'createNote',
+    'Boxes.md',
+    '---\nkind: test\n---\n\n```\nfirst line\nsecond line\n```\n\n`inline code` and ==marked text==\n\nplain',
+  )
+  await until('listed', () => page.locator('.tree .row', { hasText: 'Boxes' }).count())
+  await openNote(page, 'Boxes')
+  const selected = () =>
+    page.evaluate(() => {
+      const c = document.querySelector('.cm-content')
+      const { state } = (c.cmTile ?? c.cmView).view
+      return state.sliceDoc(state.selection.main.from, state.selection.main.to)
+    })
+  const drag = async (el, what) => {
+    // Clicking first shows any markdown, so nothing moves while dragging.
+    await el.click()
+    await page.mouse.move(0, 0)
+    const box = await el.boundingBox()
+    const y = box.y + box.height / 2
+    // A sliver at the top of the letters, clear of the cursor.
+    const clip = { x: box.x + 30, y: box.y + 3, width: 20, height: box.height - 6 }
+    const before = await page.screenshot({ clip })
+    await page.mouse.move(box.x + 16, y)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 50, y, { steps: 4 })
+    await page.mouse.move(box.x + 72, y, { steps: 4 })
+    await page.mouse.up()
+    await page.mouse.move(0, 0)
+    assert((await selected()).length > 2, `${what} is selected`)
+    await shot(page, `select-${what.replace(' ', '-')}`)
+    assert(!before.equals(await page.screenshot({ clip })), `the selection shows in ${what}`)
+  }
+  const unseen = []
+  for (const [what, el] of [
+    ['plain text', page.locator('.cm-line', { hasText: 'plain' })],
+    ['a code block', page.locator('.cm-line', { hasText: 'second line' })],
+    ['inline code', page.locator('.cm-code')],
+    ['a highlight', page.locator('.cm-highlight')],
+    ['properties', page.locator('.cm-props', { hasText: 'kind' })],
+  ])
+    await drag(el, what).catch((e) => unseen.push(e.message.split('\n')[0]))
+  assert.deepEqual(unseen, [])
+
+  // The same in a note shown inside another.
+  await openNote(page, 'Shows it')
+  await page.locator('.cm-embed .cm-line', { hasText: 'const a' }).hover()
+  await until('embedded', async () => (await seen()) === '1,0')
+  await buttons.first().click()
+  await until('copied from an embed', async () => (await copied()) === 'const a = 1\n\nconst b = 2')
+  assert.deepEqual(d.errors, [])
+  await d.close()
+}
+
 const all = {
+  coding,
   updating,
   backingUp,
   playing,
