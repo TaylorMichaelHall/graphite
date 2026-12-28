@@ -80,7 +80,7 @@ Preferences are ordinary files in the vault: `.graphite/settings.json`, `.graphi
 Each device writes only its own device file, and objects never change, so no two devices write the same thing. Conditional writes aren't needed.
 
 1. Read the other device files that changed, and download the objects they mention, starting with a new index.
-2. Merge. Version vectors show whether one version includes the other. If not, notes get a three-way merge by line and then by word; where both sides changed the same words, both are kept. An edit beats a deletion. Pictures keep both copies.
+2. Merge. Version vectors show whether one version includes the other. If not, notes get a three-way merge by line and then by word, from the last version both were built on (or, if there are several, from those merged together); where both sides changed the same words, both are kept. An edit beats a deletion. Pictures keep both copies.
 3. Upload new objects, including a new index, then this device's file. Other devices see all of the changes or none.
 
 The one shared file, `vault.json`, changes only with the password or the key. The highest revision wins, and only if it proves knowledge of the master key. A new key is [handled separately](#replacing-the-master-key).

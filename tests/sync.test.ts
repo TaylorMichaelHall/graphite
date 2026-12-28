@@ -102,6 +102,31 @@ test('others never see a half-finished push', async () => {
   expect(Object.keys(await settle([a, b]))).toHaveLength(5)
 })
 
+test('typing on after both devices merged the same edits doesn’t repeat a line', async () => {
+  // Whichever of the two edits is newer.
+  for (const first of [0, 1]) {
+    let t = Date.now()
+    const r = new MemoryRemote()
+    const devs = (await fleet(2, r, () => (t += 1000))) as [Dev, Dev]
+    const [a, b] = devs
+    await a.v.create('n.md', 'top\n\nmiddle\n\nbottom')
+    await settle(devs)
+    const edits = [
+      () => a.v.write('n.md', 'A was here. top\n\nmiddle\n\nbottom'),
+      () => b.v.write('n.md', 'top\n\nmiddle\n\nbottom B was here.'),
+    ]
+    await edits[first]!()
+    await edits[1 - first]!()
+    const both = () => Promise.all(devs.map((d) => d.s.sync()))
+    await both() // Each sends its own edit,
+    await both() // and each merges the other's.
+    for (const d of devs)
+      expect((await d.v.readText('n.md')).text).toBe('A was here. top\n\nmiddle\n\nbottom B was here.')
+    await a.v.write('n.md', 'A was here. Bye. top\n\nmiddle\n\nbottom B was here.')
+    expect(await settle(devs)).toEqual({ 'n.md': 'A was here. Bye. top\n\nmiddle\n\nbottom B was here.' })
+  }
+})
+
 test('password changes travel; a foreign vault is refused; the bucket reveals nothing', async () => {
   const r = new MemoryRemote()
   const [a, b] = (await fleet(2, r)) as [Dev, Dev]

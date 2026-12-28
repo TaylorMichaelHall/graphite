@@ -6,6 +6,7 @@ What changed in each version, for people who use Graphite. The top section becom
 
 - **Replace the encryption key**, for a lost computer or a leaked password. Tick “Also replace the encryption key” when you change your password in Settings → Vault, and nothing you write afterwards can be read with the old one. Your other devices need the new password before they sync again, and have to run 0.3.0 or later.
 - **Unused media.** Settings → Vault → Unused media lists the pictures, recordings, videos and PDFs that no note uses, so you can look at them and move them to the trash.
+- Fixed a line sometimes appearing twice, in its older and newer form, when two devices synced the same note at the same moment and one of them kept writing.
 - Fixed adding a picture with the same name as one in another folder, which could show the wrong picture in a note. The new one now gets a number.
 - Renaming or moving a picture or note also updates links written as `![text](path)` and `[text](path)`. Before, only `[[links]]` were updated.
 

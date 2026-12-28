@@ -98,12 +98,16 @@ export function thin(versions: Version[], self: string): Version[] {
   return cut
 }
 
-/** The most recent version both heads were built on, if either side still remembers it. */
-export function commonBase(a: Entry, b: Entry): Version | null {
-  let best: Version | null = null
-  for (const x of [...a.h, ...b.h]) {
-    if (x.b === null || !includes(a.v, x.v) || !includes(b.v, x.v)) continue
-    if (!best || compare(best.v, x.v) === 'before' || (compare(best.v, x.v) === 'concurrent' && x.t > best.t)) best = x
-  }
-  return best
+/**
+ * The latest versions that both sides were built on, oldest first. Usually
+ * that's one. When two devices merge the same edits at the same time, each edit
+ * is in both results, and neither edit includes the other.
+ */
+export function commonBases(known: Version[], a: VV[], b: VV[]): Version[] {
+  const has = (side: VV[], x: Version) => side.some((v) => includes(v, x.v))
+  const unique = new Map(known.filter((x) => x.b !== null && has(a, x) && has(b, x)).map((x) => [keyOf(x), x]))
+  const shared = [...unique.values()]
+  return shared
+    .filter((x) => !shared.some((y) => compare(x.v, y.v) === 'before'))
+    .sort((x, y) => x.t - y.t || (x.b! < y.b! ? -1 : 1))
 }

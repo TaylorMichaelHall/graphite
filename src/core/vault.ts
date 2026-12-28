@@ -23,8 +23,8 @@ import { SEARCH_LIMIT, WORKSPACE_PATH } from '../shared/types.ts'
 import * as c from './crypto.ts'
 import { mergeJson, mergeText } from './merge.ts'
 import { deviceKey, deviceOfKey, Folder, HEADER_KEY, NEXT_HEADER_KEY, objectKey, objectOfKey } from './store.ts'
-import type { Entry, Version } from './versions.ts'
-import { bump, commonBase, compare, joinVV, pin, strip, thin, unpurged } from './versions.ts'
+import type { Entry, Version, VV } from './versions.ts'
+import { bump, commonBases, compare, joinVV, pin, strip, thin, unpurged } from './versions.ts'
 
 const zip = promisify(gzip)
 const unzip = promisify(gunzip)
@@ -1009,10 +1009,10 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     }
 
     if (isMarkdown(path) || path.endsWith('.json')) {
-      const base = commonBase(mine, theirs)
-      const o = base?.b ? await this.text(base.b).catch(() => null) : null
+      const merge = isMarkdown(path) ? mergeText : mergeJson
+      const o = await this.baseText([...mine.h, ...theirs.h], [mine.v], [theirs.v], merge)
       const [a, b] = [await this.text(older.b!), await this.text(newer.b!)]
-      const merged = utf8.encode(isMarkdown(path) ? mergeText(o, a, b) : mergeJson(o, a, b))
+      const merged = utf8.encode(merge(o, a, b))
       return [[path, make(await this.putObject(merged), merged.length)]]
     }
 
@@ -1021,6 +1021,31 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     const copy = join(dirname(path), `${m[1]} (conflict ${older.b!.slice(0, 6)})${m[2] ?? ''}`)
     const out: [string, Entry][] = [[path, make(newer.b!, newer.s)]]
     if (!this.exists(copy)) out.push([copy, this.next(copy, older.b, older.s)])
+    return out
+  }
+
+  /**
+   * What both sides of a merge started from. If that's several versions, they're
+   * merged first: with only one of them, what's in the others would look like
+   * something both sides had just written, and could end up in the note twice.
+   */
+  private async baseText(
+    known: Version[],
+    a: VV[],
+    b: VV[],
+    merge: typeof mergeText,
+    depth = 0,
+  ): Promise<string | null> {
+    let out: string | null = null
+    const seen: VV[] = []
+    const bases = commonBases(known, a, b)
+    // Far enough back it no longer matters, and each step can double the work.
+    for (const x of depth < 4 ? bases : bases.slice(-1)) {
+      const t = await this.text(x.b!).catch(() => null)
+      if (t === null) continue
+      out = out === null ? t : merge(await this.baseText(known, seen, [x.v], merge, depth + 1), out, t)
+      seen.push(x.v)
+    }
     return out
   }
 
