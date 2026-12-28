@@ -937,8 +937,10 @@ The end`
   await page.keyboard.press('Control+w')
   await page.keyboard.press('Control+End')
   await page.keyboard.type('\n![[Recipe#')
-  await page.waitForSelector('.cm-tooltip-autocomplete')
-  assert.match(await page.innerText('.cm-tooltip-autocomplete'), /Method[\s\S]*After/)
+  // The list of notes may have opened on the way to the #, and stays until the headings are read.
+  await until('headings offered', async () =>
+    /Method[\s\S]*After/.test(await page.innerText('.cm-tooltip-autocomplete', { timeout: 500 })),
+  )
   await page.waitForTimeout(100)
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
