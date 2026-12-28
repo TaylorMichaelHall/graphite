@@ -42,7 +42,7 @@ Until a vault's key is replaced, device files are still written as `GPH1`, with 
 
 ### Replacing the master key
 
-Changing the password locks the same master key again, so an old `vault.json` and its password still open everything. Replacing the key means new writing can't be read that way. Graphite can read vaults whose key was replaced, but can't replace one yet.
+Changing the password locks the same master key again, so an old `vault.json` and its password still open everything. Replacing the key means new writing can't be read that way. It's an option when changing the password, under Settings → Vault.
 
 A replaced key makes `vault.json` version 2. `key.box` holds the new master key, and `older` (`nonce`, `box`) holds all the earlier ones, newest first, locked with the new key's subkey 4. The `mac` covers `older` too, and uses the new key. A vault whose key was never replaced stays at version 1.
 
@@ -55,7 +55,13 @@ The new key is never locked with an old one, or whoever has the old one could fo
 
 A `vault.json` in the bucket made with an older key is out of date, whatever its revision, and is replaced.
 
-If two devices replace the key at the same moment, one loses, and neither has the other's key. Whatever does the replacing has to sync just before and check just after.
+If two devices replace the key at the same moment, one loses, and neither has the other's key. So the device doing it goes through the bucket first:
+
+1. It syncs, and checks that the bucket's `vault.json` is still its own.
+2. It uploads the new `vault.json`, waits three seconds and reads it back.
+3. Only if its own is still there does it write it to disk and start using the new key. Then it sends its device file again, now with the new key, which is how the others notice.
+
+If it's cut off after step 2 begins, it still has the old key and follows the bucket the way any other device does. Without sync, there's only the file on disk to replace. This can still go wrong if another device's upload takes longer than the wait, so replace the key from one device at a time.
 
 ## Device files
 

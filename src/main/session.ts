@@ -236,6 +236,13 @@ export class Session {
     this.send('sync', OFF)
   }
 
+  /** Changes the password and the key, in the bucket too if this device syncs. */
+  async replaceKey(current: string, next: string) {
+    if (this.syncer) return this.syncer.replaceKey(current, next)
+    if ((await this.syncConfig())?.enabled) throw new Error('Sync isn’t working. Fix that first, under Sync.')
+    await this.vault.useKey(await this.vault.prepareKey(current, next))
+  }
+
   devices = () => this.syncer?.listDevices() ?? []
   forgetDevice = (id: string) => this.syncer?.forgetDevice(id)
 

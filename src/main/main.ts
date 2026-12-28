@@ -218,6 +218,7 @@ const api: Handlers = {
   forgetDevice: async (id) => void (await open().forgetDevice(id)),
 
   changePassword: (a, b) => open().vault.changePassword(a, b),
+  replaceKey: (a, b) => open().replaceKey(a, b),
   obsidianVaults: () => findVaults(homedir(), app.getPath('appData')),
   importFolder: async (known) => {
     const s = open()

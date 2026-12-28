@@ -5,8 +5,8 @@ import { parseHeader, UnknownKey } from './crypto.ts'
 import type { Remote } from './s3.ts'
 import { Unreachable } from './s3.ts'
 import { deviceKey, deviceOfKey, HEADER_KEY, objectKey, objectOfKey } from './store.ts'
-import type { Manifest } from './vault.ts'
-import { Vault } from './vault.ts'
+import type { Manifest, NewKey } from './vault.ts'
+import { headerJson, Vault } from './vault.ts'
 
 const HEADER_EVERY = 10
 /** Changes go up this long after the last one, but during steady writing at least this often. */
@@ -26,6 +26,8 @@ export interface SyncerOptions {
   pollMs?: number | (() => number)
   /** How long the connection may be down before the status mentions it. */
   quietMs?: number
+  /** How long a new key has to stay in the bucket before it's used, in case another device replaces it too. */
+  keyWaitMs?: number
   /** Called after our manifest reaches the bucket. */
   onPushed?: (rev: number) => void
   /** Called when another copy turns out to be using our identity. */
@@ -167,6 +169,59 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
     return this.running
   }
 
+  /**
+   * Replaces the vault's key. The bucket gets it first, and this device starts
+   * using it only once it's sure to have stayed there. So whatever goes wrong,
+   * this device can still take the bucket's key like any other device would.
+   */
+  async replaceKey(current: string, next: string): Promise<void> {
+    const made = await this.vault.prepareKey(current, next)
+    // Starts from what every other device has sent, and with vault.json itself looked at.
+    do {
+      this.passes = 0
+      await this.sync(true)
+    } while (this.running)
+    if (this.stopped) throw new Error('Sync stopped.')
+    if (this.timer) clearTimeout(this.timer)
+    // Holds off syncing, which would put the old vault.json back.
+    this.running = this.swapKey(made).finally(() => {
+      this.running = null
+      this.passes = 0
+      this.schedule(0)
+    })
+    await this.running
+  }
+
+  private async swapKey(made: NewKey) {
+    this.set({ state: 'syncing' })
+    const theirs = async () => {
+      const got = await this.remote.get(HEADER_KEY)
+      return got && parseHeader(new TextDecoder().decode(got.data)).mac
+    }
+    const clash = () =>
+      new Error('Another device changed this vault’s password or key just now, so this change wasn’t made. Try again.')
+    if ((await theirs()) !== this.vault.header.mac) throw clash()
+    let there: string | null
+    try {
+      // If this fails it may have arrived all the same, so what counts is what's there afterwards.
+      const failed = await this.remote.put(HEADER_KEY, new TextEncoder().encode(headerJson(made.header))).then(
+        () => null,
+        (e: Error) => e,
+      )
+      await new Promise((r) => setTimeout(r, this.opts.keyWaitMs ?? 3000))
+      there = await theirs()
+      if (failed && there === this.vault.header.mac) throw Object.assign(failed, { sure: true })
+    } catch (e) {
+      if ((e as { sure?: boolean }).sure) throw e
+      throw new Error(
+        'The connection dropped, so the key may or may not have been replaced. If Graphite says it was, lock the vault and unlock it with the new password. Otherwise your old password still works, and you can try again.',
+      )
+    }
+    if (there !== made.header.mac) throw clash()
+    await this.vault.useKey(made)
+    this.pushedHeader = made.header.mac
+  }
+
   private async pass() {
     const first = this.remoteHas === null
     if (first || this.passes % HEADER_EVERY === 0 || this.pushedHeader !== this.vault.header.mac)
@@ -282,7 +337,7 @@ export class Syncer extends EventEmitter<{ status: [SyncStatus] }> {
         )
     }
     const { header } = this.vault
-    await this.remote.put(HEADER_KEY, new TextEncoder().encode(JSON.stringify(header, null, 2) + '\n'))
+    await this.remote.put(HEADER_KEY, new TextEncoder().encode(headerJson(header)))
     this.pushedHeader = header.mac
   }
 

@@ -474,18 +474,37 @@ export function describeSync(s: SyncStatus): string {
 
 function VaultPane({ settings: s, change, onExport, onImport, onUnused, showHidden, setShowHidden, version }: Props) {
   const [stored, setStored] = useState<ReturnType<Api['storedFiles']> | null>(null)
-  const [message, setMessage] = useState('')
   const [progress, setProgress] = useState('')
   const [pw, setPw] = useState({ old: '', next: '', again: '' })
+  const [newKey, setNewKey] = useState(false)
+  const [changing, setChanging] = useState(false)
+  const [changed, setChanged] = useState<{ text: string; error: boolean } | null>(null)
   const load = () => void api.storedFiles().then(setStored)
   useEffect(load, [])
   useEffect(
     () => on('progress', (x) => setProgress(x ? `${x.label} ${x.done}${x.total ? ` of ${x.total}` : ''}` : '')),
     [],
   )
-  const guard = (fn: () => Promise<void>) => () => {
-    setMessage('')
-    fn().catch((e) => setMessage(e.message))
+  const changePassword = async () => {
+    setChanged(null)
+    if (pw.next.length < 8) return setChanged({ text: 'Use at least 8 characters.', error: true })
+    if (pw.next !== pw.again) return setChanged({ text: 'The two new passwords don’t match.', error: true })
+    setChanging(true)
+    try {
+      await (newKey ? api.replaceKey : api.changePassword)(pw.old, pw.next)
+      setPw({ old: '', next: '', again: '' })
+      setNewKey(false)
+      setChanged({
+        text: newKey
+          ? 'Password and key replaced. If you sync, lock your other devices and unlock them with the new password. Until then they keep their changes to themselves.'
+          : 'Password changed. Your other devices will ask for the new one after they next sync.',
+        error: false,
+      })
+      load()
+    } catch (e) {
+      setChanged({ text: (e as Error).message, error: true })
+    }
+    setChanging(false)
   }
   return (
     <>
@@ -541,20 +560,27 @@ function VaultPane({ settings: s, change, onExport, onImport, onUnused, showHidd
           Export…
         </button>
       </div>
-      {(progress || message) && <p role="status">{progress || message}</p>}
+      {progress && <p role="status">{progress}</p>}
 
       <h3>Change password</h3>
+      <Check
+        label="Also replace the encryption key"
+        note="For a lost computer or a leaked password. Without this, an old copy of the vault and its old password can still unlock what you write from now on."
+        value={newKey}
+        onChange={setNewKey}
+      />
+      {newKey && (
+        <p>
+          What’s already written keeps its old key, so whoever has that can still read it. They can also read the S3
+          keys stored in the vault. If you sync, make new S3 keys with your storage provider afterwards, enter them
+          under Sync, and delete the old ones there once your other devices have synced.
+        </p>
+      )}
       <form
         className="password"
         onSubmit={(e) => {
           e.preventDefault()
-          guard(async () => {
-            if (pw.next.length < 8) throw new Error('Use at least 8 characters.')
-            if (pw.next !== pw.again) throw new Error('The two new passwords don’t match.')
-            await api.changePassword(pw.old, pw.next)
-            setPw({ old: '', next: '', again: '' })
-            setMessage('Password changed. Your other devices will ask for the new one after they next sync.')
-          })()
+          void changePassword()
         }}
       >
         {(
@@ -575,8 +601,15 @@ function VaultPane({ settings: s, change, onExport, onImport, onUnused, showHidd
             />
           </label>
         ))}
-        <button>Change password</button>
+        <button disabled={changing}>
+          {changing ? 'Changing…' : newKey ? 'Change password and key' : 'Change password'}
+        </button>
       </form>
+      {changed && (
+        <p className={changed.error ? 'error' : undefined} role={changed.error ? 'alert' : 'status'}>
+          {changed.text}
+        </p>
+      )}
 
       <h3>Everything Graphite {version} stores</h3>
       <Check

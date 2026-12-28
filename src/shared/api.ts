@@ -74,6 +74,8 @@ export interface Api {
   forgetDevice(id: string): void
 
   changePassword(current: string, next: string): void
+  /** Changes the password, and gives the vault a new master key. */
+  replaceKey(current: string, next: string): void
   obsidianVaults(): ObsidianVault[]
   /** Imports one of obsidianVaults(), or asks for a folder. */
   importFolder(path?: string): ImportResult | null

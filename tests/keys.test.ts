@@ -4,6 +4,7 @@ import { gzipSync } from 'node:zlib'
 import { afterAll, expect, test } from 'vitest'
 import * as c from '../src/core/crypto.ts'
 import { deviceKey, HEADER_KEY, NEXT_HEADER_KEY, objectKey } from '../src/core/store.ts'
+import { Syncer } from '../src/core/sync.ts'
 import { Vault } from '../src/core/vault.ts'
 import type { Dev } from './fleet.ts'
 import { attach, fleet, settle } from './fleet.ts'
@@ -14,13 +15,15 @@ afterAll(cleanup)
 const json = (h: c.VaultHeader) => JSON.stringify(h, null, 2) + '\n'
 const bytes = (s: string) => new TextEncoder().encode(s)
 
-/** Replaces a closed or open vault's key the way a later version might, and opens it again. */
+/** Replaces a closed or open vault's key by hand, and opens it again. */
 async function replace(v: Vault, password: string) {
   const { header } = c.replaceKey(v.header, c.openHeader(v.header, PASSWORD), password)
   await v.close()
   await v.folder.write(HEADER_KEY, json(header))
   return Vault.open(v.folder.root, password, { deviceId: v.deviceId, deviceName: v.deviceName })
 }
+const quick = (d: Dev, r: MemoryRemote) => new Syncer(d.v, r, { pollMs: 0, keyWaitMs: 50 })
+const inBucket = (r: MemoryRemote) => JSON.parse(new TextDecoder().decode(r.files.get(HEADER_KEY)!.data))
 const reopen = async (d: Dev, r: MemoryRemote, password: string) => {
   await d.s.stop()
   await d.v.close()
@@ -138,6 +141,110 @@ test('another device follows to the new key once it’s given the password', asy
   await b.s.stop()
   await b.v.close()
   await expect(Vault.open(b.v.folder.root, PASSWORD, device('d1'))).rejects.toThrow('doesn’t open')
+})
+
+test('replacing the key goes through the bucket, and the others follow', async () => {
+  const r = new MemoryRemote()
+  let [a, b] = (await fleet(2, r)) as [Dev, Dev]
+  a.s = quick(a, r)
+  await a.v.create('n.md', 'one')
+  await settle([a, b])
+  const old = c.openHeader(a.v.header, PASSWORD)
+  await expect(a.s.replaceKey('nope', 'new')).rejects.toThrow('doesn’t open')
+  await expect(a.s.replaceKey(PASSWORD, PASSWORD)).rejects.toThrow('haven’t used')
+  expect(a.v.header.version).toBe(1)
+
+  // Written elsewhere and not seen here yet, and written here while it's happening.
+  await b.v.create('b.md', 'from b')
+  await b.s.sync()
+  const done = a.s.replaceKey(PASSWORD, 'new')
+  await a.v.create('during.md', 'typing on')
+  await done
+  await a.v.write('n.md', 'one, edited')
+  await a.s.sync()
+  expect(inBucket(r)).toEqual(a.v.header)
+  expect(a.v.header.version).toBe(2)
+  expect(a.v.exists('b.md')).toBe(true)
+  const mine = r.files.get(deviceKey(a.v.deviceId))!.data
+  expect(() => c.open(2, a.v.deviceId, mine, old)).toThrow(c.UnknownKey)
+
+  await b.v.create('late.md', 'offline')
+  await expect(b.s.sync()).rejects.toThrow('new key')
+  await expect(b.s.sync()).rejects.toThrow('replaced on another device')
+  // This one is behind, so it can't replace the key as well.
+  await expect(b.s.replaceKey(PASSWORD, 'other')).rejects.toThrow('replaced on another device')
+  b = await reopen(b, r, 'new')
+  a = await reopen(a, r, 'new')
+  expect(await settle([a, b])).toEqual({
+    'n.md': 'one, edited',
+    'b.md': 'from b',
+    'during.md': 'typing on',
+    'late.md': 'offline',
+  })
+})
+
+test('without sync, replacing the key only needs the folder', async () => {
+  const v = await Vault.create(await tmp(), PASSWORD, device('a'), FAST)
+  await v.create('n.md', 'x')
+  await v.useKey(await v.prepareKey(PASSWORD, 'new'))
+  await v.create('m.md', 'y')
+  await v.close()
+  await expect(Vault.open(v.folder.root, PASSWORD, device('a'))).rejects.toThrow('doesn’t open')
+  expect(await contents(await Vault.open(v.folder.root, 'new', device('a')))).toEqual({ 'm.md': 'y', 'n.md': 'x' })
+})
+
+test('two devices replacing the key at once: one wins, and the other can follow', async () => {
+  const r = new MemoryRemote()
+  let [a, b] = (await fleet(2, r)) as [Dev, Dev]
+  a.s = quick(a, r)
+  b.s = quick(b, r)
+  await a.v.create('n.md', 'x')
+  await settle([a, b])
+  const got = await Promise.allSettled([a.s.replaceKey(PASSWORD, 'from a'), b.s.replaceKey(PASSWORD, 'from b')])
+  expect(got.filter((x) => x.status === 'fulfilled')).toHaveLength(1)
+  const password = got[0]!.status === 'fulfilled' ? 'from a' : 'from b'
+  await Promise.allSettled([a.s.sync(), b.s.sync()])
+  await Promise.allSettled([a.s.sync(), b.s.sync()])
+  a = await reopen(a, r, password)
+  b = await reopen(b, r, password)
+  expect(await settle([a, b])).toEqual({ 'n.md': 'x' })
+  expect(a.v.header).toEqual(b.v.header)
+})
+
+test('a connection lost while replacing the key never locks anyone out', async () => {
+  for (const [lands, answers] of [
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ]) {
+    const r = new MemoryRemote()
+    let [a] = (await fleet(1, r)) as [Dev]
+    a.s = quick(a, r)
+    await a.v.create('n.md', 'x')
+    await a.s.sync()
+    const { put, get } = r
+    r.put = async (k, d) => {
+      if (k !== HEADER_KEY) return put.call(r, k, d)
+      if (lands) await put.call(r, k, d)
+      if (!answers)
+        r.get = async () => {
+          throw new Error('network down')
+        }
+      throw new Error('connection reset')
+    }
+    const result = a.s.replaceKey(PASSWORD, 'new')
+    if (lands && answers) await result
+    else await expect(result).rejects.toThrow(answers ? 'connection reset' : 'may or may not')
+    Object.assign(r, { put, get })
+
+    await a.v.create('m.md', 'y')
+    if (lands && !answers) await expect(a.s.sync()).rejects.toThrow('replaced on another device')
+    a = await reopen(a, r, lands ? 'new' : PASSWORD)
+    await a.s.sync()
+    expect(await contents(a.v)).toEqual({ 'm.md': 'y', 'n.md': 'x' })
+    expect(inBucket(r)).toEqual(a.v.header)
+  }
 })
 
 test('a crash while switching keys is finished next time', async () => {

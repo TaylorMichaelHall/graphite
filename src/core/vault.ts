@@ -62,6 +62,13 @@ export class KeyReplaced extends Error {
   }
 }
 
+export interface NewKey {
+  header: c.VaultHeader
+  keys: c.Keyring
+}
+
+export const headerJson = (h: c.VaultHeader) => JSON.stringify(h, null, 2) + '\n'
+
 export interface OpenOptions {
   deviceId: string
   deviceName: string
@@ -106,7 +113,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     const folder = new Folder(root)
     if (await folder.has(HEADER_KEY)) throw new Error('That folder already has a vault in it. Open it instead.')
     const { header, keys } = c.createHeader(password, cost)
-    await folder.write(HEADER_KEY, JSON.stringify(header, null, 2) + '\n')
+    await folder.write(HEADER_KEY, headerJson(header))
     const v = new Vault(root, header, keys, o)
     await v.persist()
     return v
@@ -834,8 +841,35 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     return this.run(async () => {
       c.wipe(c.openHeader(this.header, current))
       const h = c.rewrapHeader(this.header, this.keys, next)
-      await this.folder.write(HEADER_KEY, JSON.stringify(h, null, 2) + '\n')
+      await this.folder.write(HEADER_KEY, headerJson(h))
       this.header = h
+      this.emit('commit', [])
+    })
+  }
+
+  /** Makes a new master key, locked with a new password. Nothing uses it until useKey(). */
+  prepareKey(current: string, next: string): Promise<NewKey> {
+    return this.run(async () => {
+      c.wipe(c.openHeader(this.header, current))
+      if (next.normalize('NFKC') === current.normalize('NFKC'))
+        throw new Error('Choose a password you haven’t used for this vault.')
+      // Our key is already out of date. Another one on top could never be joined with the new one.
+      if (await this.folder.has(NEXT_HEADER_KEY)) throw new KeyReplaced()
+      return c.replaceKey(this.header, this.keys, next)
+    })
+  }
+
+  /** From here on, everything is written with the new key. */
+  useKey({ header, keys }: NewKey): Promise<void> {
+    return this.run(async () => {
+      // This goes first: the new key also opens files made with the old one, but not the other way around.
+      await this.folder.write(HEADER_KEY, headerJson(header))
+      this.header = header
+      this.keys = keys
+      // A new revision, so the device file is sent again and the others notice the key.
+      this.rev++
+      // The key is in use whether or not this works, and the next change writes the file again.
+      await this.persist().catch(() => this.rev--)
       this.emit('commit', [])
     })
   }
@@ -849,7 +883,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
         // Made with a key that has been replaced since, so ours goes back in its place.
         if (older.some((k) => c.verifyHeader(h, k))) return 'kept'
         if (h.version === 1) throw new Error('vault.json in the bucket has been altered. Not syncing.')
-        const json = JSON.stringify(h, null, 2) + '\n'
+        const json = headerJson(h)
         const had = await this.folder.read(NEXT_HEADER_KEY).catch(() => null)
         if (had?.toString('utf8') !== json) await this.folder.write(NEXT_HEADER_KEY, json)
         throw new KeyReplaced()
@@ -857,7 +891,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
       const mine = this.header
       const newer = h.revision > mine.revision || (h.revision === mine.revision && h.mac > mine.mac)
       if (!newer) return 'kept'
-      await this.folder.write(HEADER_KEY, JSON.stringify(h, null, 2) + '\n')
+      await this.folder.write(HEADER_KEY, headerJson(h))
       this.header = h
       return 'adopted'
     })

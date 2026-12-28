@@ -8,6 +8,7 @@ import path from 'node:path'
 import { base, cleanup, editorText, everyFile, launch as start } from './driver.mjs'
 
 const PASSWORD = 'correct horse battery'
+const NEW_PASSWORD = 'staple instead of battery'
 const packaged = process.env.APP ? { executablePath: process.env.APP, args: [] } : {}
 const launch = (name) => start(name, packaged)
 const shot = async (page, name) =>
@@ -30,9 +31,9 @@ async function create(d) {
   await page.click('button.primary')
   await page.waitForSelector('.cm-content')
 }
-async function unlock(d) {
+async function unlock(d, password = PASSWORD) {
   await d.page.waitForSelector('form.unlock')
-  await d.page.fill('input[type=password]', PASSWORD)
+  await d.page.fill('input[type=password]', password)
   await d.page.click('button.primary')
   await d.page.waitForSelector('.shell')
 }
@@ -1287,9 +1288,34 @@ async function syncing() {
 
   // Unlocking on A returns to the note B was last in.
   await openNote(b.page, 'bulk/7')
+
+  // B replaces the key, so A needs the new password to go on syncing.
+  await b.page.keyboard.press('Control+,')
+  await b.page.click('.settings nav >> text="Vault"')
+  await b.page.click('text=Also replace the encryption key')
+  const change = b.page.locator('.password input')
+  for (const [i, p] of ['wrong password', NEW_PASSWORD, NEW_PASSWORD].entries()) await change.nth(i).fill(p)
+  await b.page.locator('.password button').scrollIntoViewIfNeeded()
+  await shot(b.page, 'settings-key-on')
+  await b.page.click('.password button')
+  await until('refusal', async () => (await b.page.innerText('.pane .error')).includes('doesn’t open'))
+  await change.nth(0).fill(PASSWORD)
+  await b.page.click('.password button')
+  await b.page.waitForSelector('text=Password and key replaced')
+  await b.page.locator('.password').scrollIntoViewIfNeeded()
+  await shot(b.page, 'settings-key')
+  await call(b.page, 'createNote', 'After.md', 'new key')
+  await call(b.page, 'syncNow')
+  assert.deepEqual(b.errors, [])
   await b.close()
-  const a2 = await launch('sync-a')
+  let a2 = await launch('sync-a')
   await unlock(a2)
+  await until('told about the key', async () => /new key|replaced/.test((await call(a2.page, 'syncStatus')).error))
+  assert.ok(!(await call(a2.page, 'list')).some((f) => f.path === 'After.md'))
+  await a2.close()
+  a2 = await launch('sync-a')
+  await unlock(a2, NEW_PASSWORD)
+  await until('B’s new note', async () => (await text(a2.page, 'After.md')) === 'new key')
   await until('the note B left open', async () => (await a2.page.locator('.where').innerText()) === 'bulk/7.md')
   await a2.close()
 }

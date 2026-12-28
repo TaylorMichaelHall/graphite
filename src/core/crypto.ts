@@ -205,7 +205,7 @@ export function rewrapHeader(h: VaultHeader, ring: Keyring, password: string): V
   })
 }
 
-/** Starts a new master key. Nothing in the app does this yet; see docs/FORMAT.md for what it has to take care of. */
+/** Starts a new master key. Syncer.replaceKey() is what gets it to the bucket safely; see docs/FORMAT.md. */
 export function replaceKey(h: VaultHeader, ring: Keyring, password: string): { header: VaultHeader; keys: Keyring } {
   const keys: Keyring = [deriveKeys(sodium.randombytes_buf(32)), ...ring]
   return { header: rewrapHeader(h, keys, password), keys }

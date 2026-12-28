@@ -76,7 +76,7 @@ Graphite can't control everything around it:
 - Text you copy goes to the system clipboard, and some clipboard managers save history to disk.
 - The system may swap memory to disk. Use encrypted swap or zram (Fedora's default).
 - Exports are readable by design, except the Graphite backup and the encrypted archive. The archive uses 7-Zip’s AES-256, with file names encrypted. Its password protection is weaker against guessing than the vault’s, so give it a long password of its own.
-- Changing the password doesn't affect old copies of `vault.json`, which still open with the old password.
+- Changing the password doesn't affect old copies of `vault.json`, which still open with the old password, and can unlock new writing too. After losing a computer or leaking the password, tick **Also replace the encryption key** when you change it, and make new S3 keys. What was written before stays readable to whoever has the old key.
 - There is no password recovery.
 
 The vault format is described in [docs/FORMAT.md](docs/FORMAT.md).
