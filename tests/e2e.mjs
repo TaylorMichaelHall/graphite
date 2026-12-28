@@ -1716,14 +1716,20 @@ async function backingUp() {
   const [first] = await readdir(folder)
   assert.match(first, /^vault backup \d{4}-\d\d-\d\d \d\d\.\d\d$/)
 
-  // Nothing new, so nothing to do. Then a change, which takes today's place.
-  await call(page, 'backUpNow')
-  assert.deepEqual(await readdir(folder), [first])
+  // Nothing new, so nothing to do. The window's state may still be saved once, which counts as new.
+  await until('nothing to do', async () => {
+    await call(page, 'backUpNow')
+    const before = await readdir(folder)
+    await call(page, 'backUpNow')
+    return before.join() === (await readdir(folder)).join()
+  })
+  // Then a change, which takes today's place.
+  const [unchanged] = await readdir(folder)
   await call(page, 'createNote', 'Later.md', 'XYZZYBACKUP two')
   await call(page, 'backUpNow')
   const [second, ...more] = await readdir(folder)
   assert.deepEqual(more, [])
-  assert.notEqual(second, first)
+  assert.notEqual(second, unchanged)
   for (const [p, data] of await everyFile(folder))
     assert(!/XYZZY|Plan|Later/.test(p + data.toString('latin1')), `readable backup: ${p}`)
 
@@ -1733,18 +1739,27 @@ async function backingUp() {
   await until('problem', async () => (await pane.innerText()).includes('The folder isn’t there'))
   await shot(page, 'backups-failed')
   await assert.rejects(readdir(folder), 'no folder is made in its place')
+  await call(page, 'createNote', 'Meanwhile.md', 'XYZZYBACKUP three')
   await rename(`${folder}-away`, folder)
   await page.click('.settings >> text="Back up now"')
-  await until('fine again', async () => !(await pane.innerText()).includes('The folder isn’t there'))
+  await until('fine again', async () => {
+    const s = await call(page, 'backupStatus')
+    return !s.running && !s.error
+  })
+  assert(!(await pane.innerText()).includes('The folder isn’t there'))
   assert.deepEqual(d.errors, [])
   await d.close()
 
   // Another computer, with only the backup.
+  const [latest, ...others] = await readdir(folder)
+  assert.deepEqual(others, [])
+  assert.notEqual(latest, second)
   const other = await launch('restoring')
-  await call(other.page, 'unlock', path.join(folder, second), PASSWORD)
+  await call(other.page, 'unlock', path.join(folder, latest), PASSWORD)
   assert.equal(await text(other.page, 'Plan.md'), 'XYZZYBACKUP one')
   assert.equal(await text(other.page, 'Later.md'), 'XYZZYBACKUP two')
-  assert(!(await readdir(path.join(folder, second))).includes('backup.json'), 'it’s a vault of its own now')
+  assert.equal(await text(other.page, 'Meanwhile.md'), 'XYZZYBACKUP three')
+  assert(!(await readdir(path.join(folder, latest))).includes('backup.json'), 'it’s a vault of its own now')
   await other.close()
 
   // Being told, once it hasn't worked for a while.
