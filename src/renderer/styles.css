@@ -835,6 +835,16 @@ main {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+.backlinks + .backlinks {
+  margin-top: 24px;
+}
+.on-this-day small {
+  color: var(--lead);
+  font-weight: normal;
+}
+.on-this-day span {
+  -webkit-line-clamp: 3;
+}
 .blank {
   gap: 10px;
   align-items: center;

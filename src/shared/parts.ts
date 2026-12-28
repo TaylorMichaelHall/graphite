@@ -60,6 +60,28 @@ export const headingsIn = (text: string): string[] =>
     .filter((l) => l.level)
     .map((l) => l.title)
 
+/** The start of a note as plain text, for showing in a list. Headings are left out unless there's nothing else. */
+export function excerpt(text: string, max = 400): string {
+  const plain = (l: Line) =>
+    l.raw
+      ? l.text
+      : (l.level ? l.title : l.text)
+          .replace(/^(?:\s*(?:>|[-*+]\s|\d+[.)]\s))+\s*/, '')
+          .replace(/^\[(?:!\w+\][-+]?|[ xX]\](?=\s))/, '')
+          .replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)|\[\^[^\]\s]+\]:?/g, '')
+          .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
+          .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+          .replace(/\*\*|==|~~|`/g, '')
+          .replace(/(^|[^\p{L}\p{N}*])\*([^\s*](?:[^*]*[^\s*])?)\*/gu, '$1$2')
+  const join = (ls: Line[]) => ls.map(plain).join(' ').replace(/\s+/g, ' ').trim()
+  // Rules, the lines under headings, and the marks around code say nothing.
+  const lines = linesOf(body(text)).filter(
+    (l) => !/^\s*(?:([-=*_])(?:\s*\1)+\s*|[> \t]*(?:`{3,}|~{3,}).*)$/.test(l.text),
+  )
+  const all = join(lines.filter((l) => !l.level)) || join(lines)
+  return all.length > max ? `${all.slice(0, max).replace(/\s+\S*$/, '')}…` : all
+}
+
 /** Headings are compared by their words, as links leave out the characters that mean something in one. */
 const words = (s: string) =>
   s

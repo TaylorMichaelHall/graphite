@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import { headings, sections } from '../src/renderer/editor/fold.ts'
 import { livePreview } from '../src/renderer/editor/preview.ts'
 import { journalSyntax } from '../src/renderer/editor/syntax.ts'
+import { excerpt } from '../src/shared/parts.ts'
 
 const state = (doc: string) =>
   EditorState.create({
@@ -37,4 +38,15 @@ test('a huge note is read to its end, a bit at a time', () => {
   const s = state(`${'# H\n\nSome *text* here.\n\n'.repeat(20_000)}# Last`)
   for (let i = 0; i < 500 && sections(s, 10).at(-1)!.title !== 'Last'; i++);
   expect(sections(s)).toHaveLength(20_001)
+})
+
+test('an excerpt is the plain words of a note', () => {
+  expect(
+    excerpt(
+      '---\ntags: [a]\n---\n# Morning\n\n> [!tip] Warm the *oven*\n\n- [x] see [[Ana|her]] and [[Note#Top]]\n  1. a [site](https://x.y), ~~no~~ `code`[^1]\n\n---\n\n![[pic.png]] 2 * 3 * 4\n\n```js\nlet a = "**"\n```\n\n[^1]: small print',
+    ),
+  ).toBe('Warm the oven see her and Note#Top a site, no code 2 * 3 * 4 let a = "**" small print')
+  expect(excerpt('# Morning\n\n## Evening\n')).toBe('Morning Evening')
+  expect(excerpt('![[pic.png]]')).toBe('')
+  expect(excerpt('word '.repeat(200)).length).toBeLessThan(402)
 })

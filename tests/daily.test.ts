@@ -6,6 +6,7 @@ import {
   dailyPath,
   dateOfDaily,
   dayNamed,
+  earlierYears,
   isFormat,
   parseFormat,
   planFormat,
@@ -53,6 +54,23 @@ test('only real days in the right place count', () => {
   ])
     expect(dateOfDaily(iso, p), p).toBeNull()
   expect(dateOfDaily(named('YYYY-MM-DD dddd'), 'daily_notes/2026-01-05 Friday.md')).toBeNull()
+})
+
+test('earlier years of a day, latest first, wherever they are filed', () => {
+  const paths = [
+    'daily_notes/2019/2019-01-05.md',
+    'daily_notes/2025-01-05.md',
+    'daily_notes/2026-01-05.md',
+    'daily_notes/2027-01-05.md',
+    'daily_notes/2024-01-06.md',
+    'daily_notes/2024-02-05.md',
+    'other/2024-01-05.md',
+    'daily_notes/2024-02-29.md',
+  ]
+  const on = (d: Date) => earlierYears(paths, named('YYYY-MM-DD'), d).map((x) => x.path)
+  expect(on(day)).toEqual(['daily_notes/2025-01-05.md', 'daily_notes/2019/2019-01-05.md'])
+  expect(on(new Date(2028, 1, 29))).toEqual(['daily_notes/2024-02-29.md'])
+  expect(on(new Date(2025, 2, 1))).toEqual([])
 })
 
 test('days can be filed in subfolders', () => {

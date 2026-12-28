@@ -1549,7 +1549,48 @@ async function organizing() {
   await d.close()
 }
 
+async function remembering() {
+  const d = await launch('remembering')
+  const { page } = d
+  await create(d)
+  const note = (day, text) => call(page, 'createNote', `daily_notes/${day}.md`, text)
+  await note('2021-05-04', '# Morning\n\nPlanted **beans** with [[Ana|her]].')
+  await note('2023-05-04', '- [x] rode to the coast')
+  await note('2023-05-05', 'the day after')
+  await note('2025-05-04', 'still to come')
+  await note('2022-05-04', '  \n')
+  await note('2024-05-04', 'This year.')
+  await page.waitForSelector('.tree >> text="daily_notes"')
+  await openNote(page, '2024-05-04')
+  const list = page.locator('.on-this-day')
+  await list.waitFor()
+  assert.match(
+    await list.innerText(),
+    /^On this day\s+2023 Thursday\s+rode to the coast\s+2021 Tuesday\s+Planted beans with her\.$/,
+  )
+  await shot(page, 'on-this-day')
+
+  // It follows changes to those notes.
+  const old = await call(page, 'readText', 'daily_notes/2023-05-04.md')
+  await call(page, 'saveText', 'daily_notes/2023-05-04.md', 'rode home', old.blob)
+  await until('updated', async () => (await list.innerText()).includes('rode home'))
+
+  await list.locator('button', { hasText: '2021' }).click()
+  await until('opened', async () => (await page.locator('.where').innerText()).includes('2021-05-04'))
+  assert.equal(await list.count(), 0, 'nothing is earlier than the first year')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await list.waitFor()
+  await page.keyboard.press('Control+,')
+  await page.click('.settings nav >> text="Daily notes"')
+  await shot(page, 'settings-daily')
+  await page.click('text=Show “On this day”')
+  await until('turned off', async () => (await list.count()) === 0)
+  assert.deepEqual(d.errors, [])
+  await d.close()
+}
+
 const all = {
+  remembering,
   tabbing,
   embedding,
   editing,

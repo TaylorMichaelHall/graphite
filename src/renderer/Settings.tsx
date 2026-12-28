@@ -317,6 +317,12 @@ function Daily({ settings: s, change, onDailyFormat }: Props) {
         value={s.openDailyOnUnlock}
         onChange={(openDailyOnUnlock) => change({ openDailyOnUnlock })}
       />
+      <Check
+        label="Show “On this day”"
+        note="Under each daily note, what you wrote on the same date in earlier years."
+        value={s.onThisDay}
+        onChange={(onThisDay) => change({ onThisDay })}
+      />
       <Select
         label="Week starts on"
         value={s.weekStart}

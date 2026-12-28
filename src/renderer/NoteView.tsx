@@ -15,6 +15,7 @@ import { refreshPreview } from './editor/preview.ts'
 import { editorSetup } from './editor/setup.ts'
 import type { Files } from './files.ts'
 import { files } from './files.ts'
+import { OnThisDay } from './OnThisDay.tsx'
 import { Outline } from './Outline.tsx'
 import { wantsTab } from './ui.tsx'
 
@@ -295,6 +296,9 @@ function Note(p: Props) {
             />
           )}
           <div ref={host} className="editor" />
+          {day && active && settings.onThisDay && (
+            <OnThisDay day={day} settings={settings} index={index} onOpen={(to, tab) => p.onOpen({ path: to }, tab)} />
+          )}
           {links.length > 0 && (
             <section className="backlinks">
               <h2>Linked from</h2>

@@ -159,6 +159,19 @@ export function dailyFiles(paths: string[], n: DailyNames): Map<string, string> 
   return out
 }
 
+/** Daily notes for the same date in the years before `day`, latest first. */
+export function earlierYears(paths: string[], n: DailyNames, day: Date): { day: Date; path: string }[] {
+  return [...dailyFiles(paths, n).values()]
+    .map((path) => ({ day: dateOfDaily(n, path)!, path }))
+    .filter(
+      (x) =>
+        x.day.getMonth() === day.getMonth() &&
+        x.day.getDate() === day.getDate() &&
+        x.day.getFullYear() < day.getFullYear(),
+    )
+    .sort((a, b) => b.day.getTime() - a.day.getTime())
+}
+
 /** The day a link or typed name means: in the chosen format, by its last part alone, or as YYYY-MM-DD. */
 export function dayNamed(n: DailyNames, name: string): Date | null {
   const whole = lookup(n.dailyFormat).read(name) ?? lookup(ISO).read(name)

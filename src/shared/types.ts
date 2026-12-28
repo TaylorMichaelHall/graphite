@@ -22,6 +22,8 @@ export interface Settings {
   dailyFormat: string
   dailyTemplate: string
   openDailyOnUnlock: boolean
+  /** Lists what was written on the same date in earlier years under a daily note. */
+  onThisDay: boolean
   weekStart: 0 | 1
   attachmentsFolder: string
   fileSort: FileSort
@@ -48,6 +50,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dailyFormat: 'YYYY-MM-DD',
   dailyTemplate: '',
   openDailyOnUnlock: false,
+  onThisDay: true,
   weekStart: 0,
   attachmentsFolder: 'attachments',
   fileSort: 'name',
