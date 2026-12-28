@@ -299,8 +299,9 @@ function createWindow() {
   wc.once('did-finish-load', () => setTimeout(show, 400))
 
   const ses = wc.session
-  ses.setPermissionRequestHandler((_, perm, cb) => cb(perm === 'clipboard-sanitized-write'))
-  ses.setPermissionCheckHandler((_, perm) => perm === 'clipboard-sanitized-write')
+  const allowed = (perm: string) => perm === 'clipboard-sanitized-write' || perm === 'fullscreen' // for video
+  ses.setPermissionRequestHandler((_, perm, cb) => cb(allowed(perm)))
+  ses.setPermissionCheckHandler((_, perm) => allowed(perm))
   // The window itself never touches the network. Sync happens in the main process.
   ses.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(file|blob|data|devtools):/.test(d.url) }))
   ses.on('will-download', (e) => e.preventDefault())

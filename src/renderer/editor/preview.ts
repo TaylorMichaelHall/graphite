@@ -13,6 +13,7 @@ import { parseWikiLinks } from '../../shared/links.ts'
 import { cutPart, EMBED_DEPTH, EMBED_LINE, embedKey } from '../../shared/parts.ts'
 import { isImage, isMarkdown } from '../../shared/paths.ts'
 import { findTags } from '../../shared/tags.ts'
+import type { Players } from '../media.ts'
 import { Embed } from './embed.ts'
 
 export interface PreviewHost {
@@ -25,6 +26,8 @@ export interface PreviewHost {
   resolve(target: string): string | null
   /** An object URL for a picture in the vault, or null. */
   image(path: string): Promise<string | null>
+  /** Sound and video. */
+  players: Pick<Players, 'version' | 'show'>
   openLink(target: string, heading: string, tab: boolean): void
   openUrl(url: string): void
   openTag(tag: string): void
@@ -39,6 +42,7 @@ const noHost: PreviewHost = {
   note: () => null,
   resolve: () => null,
   image: async () => null,
+  players: { version: () => null, show() {} },
   openLink() {},
   openUrl() {},
   openTag() {},
@@ -283,6 +287,29 @@ class Picture extends WidgetType {
   }
 }
 
+class Player extends WidgetType {
+  constructor(
+    readonly path: string,
+    readonly version: string,
+    readonly width: number,
+  ) {
+    super()
+  }
+  override eq(o: Player) {
+    return o.path === this.path && o.version === this.version && o.width === this.width
+  }
+  toDOM(view: EditorView) {
+    const el = document.createElement('span')
+    el.className = 'cm-player'
+    view.state.facet(previewHost).players.show(el, this.path, this.width, () => view.requestMeasure())
+    return el
+  }
+  // Clicks and keys are for its controls.
+  override ignoreEvent() {
+    return true
+  }
+}
+
 /** Renders the inline formatting inside a table cell. */
 function inline(text: string, host: PreviewHost): Node[] {
   const out: Node[] = []
@@ -446,7 +473,8 @@ function build(view: EditorView): DecorationSet {
   }
 
   const picture = (from: number, to: number, src: string, path: string | null, alt: string, width: number) => {
-    const widget = new Picture(src, path, alt, width)
+    const playing = path && host.players.version(path)
+    const widget = playing ? new Player(path, playing, width) : new Picture(src, path, alt, width)
     if (touches(s, from, to)) {
       out.push(mark('cm-source').range(from, to), Decoration.widget({ widget, side: 1 }).range(to))
     } else out.push(Decoration.replace({ widget }).range(from, to))
@@ -504,7 +532,7 @@ function build(view: EditorView): DecorationSet {
         const l = parseWikiLinks(s.sliceDoc(from, to), from)[0]
         if (!l) return false
         const path = l.target ? host.resolve(l.target) : ''
-        if (l.embed && isImage(l.target)) {
+        if (l.embed && (isImage(l.target) || (path && host.players.version(path)))) {
           picture(from, to, l.target, path, '', Number(l.alias) || 0)
           return false
         }

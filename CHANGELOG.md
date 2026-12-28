@@ -4,6 +4,7 @@ What changed in each version, for people who use Graphite. The top section becom
 
 ## Unreleased
 
+- **Play sound and video, and read PDFs,** without saving an unencrypted copy first. `![[recording.m4a]]` and `![[film.mp4]]` show a player in the note, which keeps playing while you write or look at another tab, and the vault doesn't lock while it plays. Click a PDF to read it, zoom, and copy its text.
 - **On this day.** Under each daily note, see what you wrote on the same date in earlier years. Click one to open it. You can turn this off in Settings → Daily notes.
 - **Replace the encryption key**, for a lost computer or a leaked password. Tick “Also replace the encryption key” when you change your password in Settings → Vault, and nothing you write afterwards can be read with the old one. Your other devices need the new password before they sync again, and have to run 0.3.0 or later.
 - **Unused media.** Settings → Vault → Unused media lists the pictures, recordings, videos and PDFs that no note uses, so you can look at them and move them to the trash.

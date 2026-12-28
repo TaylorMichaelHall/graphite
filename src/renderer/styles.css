@@ -860,6 +860,63 @@ main {
   font-size: 22px;
   overflow-wrap: anywhere;
 }
+.reading article {
+  max-width: 1000px;
+}
+.pdf {
+  width: 100%;
+}
+.pdf-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.pdf-bar span {
+  margin-right: auto;
+  color: var(--lead);
+}
+.pdf-pages {
+  overflow-x: auto;
+}
+.pdf-page {
+  position: relative;
+  margin: 0 auto 12px;
+  background: #fff;
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+}
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* See-through words over the page, so they can be selected. pdf.js sets the variables. */
+.pdf-text {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+}
+.pdf-text :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+  user-select: text;
+}
+.pdf-text .markedContent {
+  display: contents;
+}
+.pdf-text > :not(.markedContent),
+.pdf-text .markedContent span:not(.markedContent) {
+  font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height, 0));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
 .attachment img {
   max-width: 100%;
 }
@@ -1213,7 +1270,35 @@ main {
   border-radius: 4px;
   margin: 4px 0;
 }
-.cm-picture.missing {
+.cm-player {
+  display: inline-block;
+  width: 100%;
+  vertical-align: top;
+}
+.cm-player :is(audio, video),
+.player :is(audio, video) {
+  display: block;
+  max-width: 100%;
+  border-radius: 4px;
+  margin: 4px 0;
+}
+.cm-player audio,
+.player audio {
+  width: min(100%, 440px);
+  height: 44px;
+}
+.cm-player video,
+.player video {
+  max-height: 70vh;
+}
+video.sound {
+  width: min(100%, 440px);
+  height: 54px;
+}
+.player {
+  width: 100%;
+}
+:is(.cm-picture, .cm-player).missing {
   color: var(--lead);
   background: var(--desk);
   border-radius: 4px;
@@ -1700,6 +1785,10 @@ main {
   background: var(--desk);
   border-radius: 6px;
   padding: 14px;
+}
+.picture-preview:has(.pdf) {
+  display: block;
+  overflow: auto;
 }
 .picture-preview img {
   max-width: 100%;

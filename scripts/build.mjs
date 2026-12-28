@@ -38,6 +38,7 @@ const [main, highlight, , renderer] = await Promise.all([
     configFile: false,
     plugins: [react()],
     logLevel: 'warn',
+    worker: { format: 'es' },
     build: {
       outDir: path.join(out, 'renderer'),
       emptyOutDir: true,

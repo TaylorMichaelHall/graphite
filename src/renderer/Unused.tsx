@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
-import { isImage } from '../shared/paths.ts'
 import type { FileInfo, UnusedMedia } from '../shared/types.ts'
 import { api } from './api.ts'
-import { Pictures } from './NoteView.tsx'
+import { canShow, FileView } from './FileView.tsx'
 import { nameOf, PickList, usePicks } from './PickList.tsx'
 import { bytes, Modal } from './ui.tsx'
 
@@ -112,29 +111,15 @@ export function Unused({
 }
 
 function Preview({ file }: { file: FileInfo | undefined }) {
-  const [url, setUrl] = useState<string | null>(null)
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    setUrl(null)
-    setFailed(false)
-    if (!file || !isImage(file.path)) return
-    let live = true
-    const pictures = new Pictures()
-    void pictures.get(file.path).then((u) => live && (u ? setUrl(u) : setFailed(true)))
-    return () => {
-      live = false
-      pictures.clear()
-    }
-  }, [file?.path, file?.blob])
   return (
     <div className="picture-preview">
-      {!file
-        ? 'Select a file to see it.'
-        : !isImage(file.path)
-          ? 'No preview for this kind of file.'
-          : failed
-            ? 'This picture can’t be shown.'
-            : url && <img src={url} alt={nameOf(file.path)} onError={() => setFailed(true)} />}
+      {!file ? (
+        'Select a file to see it.'
+      ) : canShow(file.path) ? (
+        <FileView key={file.path + file.blob} path={file.path} />
+      ) : (
+        'No preview for this kind of file.'
+      )}
     </div>
   )
 }

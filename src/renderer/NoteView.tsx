@@ -4,7 +4,7 @@ import { EditorView } from '@codemirror/view'
 import { useEffect, useRef, useState } from 'react'
 import { dateOfDaily } from '../shared/daily.ts'
 import { findPart } from '../shared/parts.ts'
-import { basename, dirname, isImage, isMarkdown, join, titleOf } from '../shared/paths.ts'
+import { basename, dirname, isImage, isMarkdown, isPdf, join, titleOf } from '../shared/paths.ts'
 import type { Backlink, Settings } from '../shared/types.ts'
 import { api, on } from './api.ts'
 import { NoteBuffer } from './editor/buffer.ts'
@@ -13,8 +13,10 @@ import { foldAll, foldKeys, restoreFolds, unfoldAll } from './editor/fold.ts'
 import type { PreviewHost } from './editor/preview.ts'
 import { refreshPreview } from './editor/preview.ts'
 import { editorSetup } from './editor/setup.ts'
+import { canShow, FileView } from './FileView.tsx'
 import type { Files } from './files.ts'
 import { files } from './files.ts'
+import { Blobs, Players } from './media.ts'
 import { OnThisDay } from './OnThisDay.tsx'
 import { Outline } from './Outline.tsx'
 import { wantsTab } from './ui.tsx'
@@ -58,31 +60,6 @@ interface Props {
   onDay(step: number): void
   onOutline(): void
   onError(message: string | null): void
-}
-
-const MIME: Record<string, string> = { svg: 'image/svg+xml', jpg: 'image/jpeg' }
-
-/** Pictures decrypted for the open note. They exist only as in-memory blobs. */
-export class Pictures {
-  private urls = new Map<string, Promise<string | null>>()
-  get(path: string): Promise<string | null> {
-    const blob = files.current.list.find((f) => f.path === path)?.blob
-    if (!blob) return Promise.resolve(null)
-    let url = this.urls.get(blob)
-    if (!url) {
-      const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
-      url = api.readBytes(path).then(
-        (b) => URL.createObjectURL(new Blob([b as BlobPart], { type: MIME[ext] ?? `image/${ext}` })),
-        () => null,
-      )
-      this.urls.set(blob, url)
-    }
-    return url
-  }
-  clear() {
-    for (const u of this.urls.values()) void u.then((x) => x && URL.revokeObjectURL(x))
-    this.urls.clear()
-  }
 }
 
 /** Text of notes embedded in the open one, by blob. */
@@ -161,14 +138,16 @@ function Note(p: Props) {
       }
       if (dead || !host.current) return
 
-      const pictures = new Pictures()
+      const blobs = new Blobs()
+      const players = new Players(blobs)
       const texts = new Texts()
       const preview: PreviewHost = {
         path: () => props.current.target.path,
         trail: [],
         note: (x) => texts.note(x),
         resolve: (t) => files.current.resolver.resolve(t),
-        image: (x) => (isImage(x) ? pictures.get(x) : Promise.resolve(null)),
+        image: (x) => (isImage(x) ? blobs.get(x) : Promise.resolve(null)),
+        players,
         openLink: (t, h, tab) => props.current.onLink(t, h, tab),
         openTag: (t) => props.current.onTag(t),
         openUrl: (u) => {
@@ -233,7 +212,8 @@ function Note(p: Props) {
         off()
         void buffer.close()
         v.destroy()
-        pictures.clear()
+        players.clear()
+        blobs.clear()
         view.current = null
       }
     })()
@@ -415,19 +395,14 @@ function Title({
 }
 
 function Attachment({ path, onGone }: { path: string; onGone: (p: string) => void }) {
-  const [url, setUrl] = useState<string | null>(null)
   const [saved, setSaved] = useState('')
-  useEffect(() => {
-    const pictures = new Pictures()
-    if (isImage(path)) void pictures.get(path).then((u) => (u ? setUrl(u) : onGone(path)))
-    return () => pictures.clear()
-  }, [path])
   return (
-    <div className="note attachment">
+    <div className={`note attachment${isPdf(path) ? ' reading' : ''}`}>
       <article>
         <h1>{basename(path)}</h1>
-        {url && <img src={url} alt="" />}
-        {!isImage(path) && (
+        {canShow(path) ? (
+          <FileView path={path} onGone={() => onGone(path)} />
+        ) : (
           <p>
             Graphite can’t display this kind of file. Save a copy to open it in another app. The copy won’t be
             encrypted.

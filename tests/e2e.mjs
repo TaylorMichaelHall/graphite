@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { base, cleanup, editorText, everyFile, launch as start } from './driver.mjs'
+import { pdf, wav } from './samples.mjs'
 
 const PASSWORD = 'correct horse battery'
 const NEW_PASSWORD = 'staple instead of battery'
@@ -1589,7 +1590,107 @@ async function remembering() {
   await d.close()
 }
 
+async function playing() {
+  const d = await launch('playing')
+  const { page } = d
+  await create(d)
+  const add = (name, data) =>
+    page.evaluate(
+      ([n, b]) => window.bridge.call('attach', [n, Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]),
+      [name, data.toString('base64')],
+    )
+  await add('talk.wav', wav(30))
+  await add('film.webm', await readFile(path.join(import.meta.dirname, 'film.webm')))
+  await add('paper.pdf', pdf(...Array.from({ length: 12 }, (_, i) => `XYZZYPAGE ${i + 1}`)))
+  await add('broken.mp3', Buffer.from('nothing'))
+  await add('broken.pdf', Buffer.from('nothing'))
+  await call(
+    page,
+    'createNote',
+    'Media.md',
+    '![[talk.wav]]\n\n![[film.webm|200]]\n\n![clip](attachments/film.webm)\n\n![[broken.mp3]]\n\n[[paper.pdf]]\n\nend',
+  )
+  await page.waitForSelector('.tree >> text="Media"')
+  await openNote(page, 'Media')
+  await page.locator('.cm-line', { hasText: 'end' }).click()
+  const state = (sel) =>
+    page
+      .locator(sel)
+      .first()
+      .evaluate((e) => ({ long: Math.round(e.duration), wide: e.offsetWidth, picture: e.videoWidth }))
+  await until('sound', async () => (await state('.cm-player audio')).long === 30)
+  await until('video', async () => (await state('.cm-player video')).picture === 64)
+  assert.equal((await state('.cm-player video')).wide, 200)
+  await until('the same file twice', async () => (await page.locator('.cm-player video').count()) === 2)
+  await until('unplayable', async () => (await page.innerText('.cm-player.missing')).includes('can’t be played'))
+
+  // It plays on while writing, with the cursor on its own line, and with another tab in front.
+  await page
+    .locator('.cm-player audio')
+    .first()
+    .evaluate((e) => {
+      e.muted = true
+      window.sound = e
+      return e.play()
+    })
+  const at = () => page.evaluate(() => window.sound.isConnected && !window.sound.paused && window.sound.currentTime)
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(' of it')
+  await page.keyboard.press('Control+Home')
+  await page.waitForSelector('.cm-source')
+  await page.keyboard.press('Control+End')
+  await until('still playing', at)
+  await shot(page, 'media-note')
+  await page.locator('.cm-wikilink', { hasText: 'paper' }).click({ modifiers: ['Control'] })
+  await until('opened', async () => (await page.locator('.where').innerText()).includes('paper.pdf'))
+  const before = await at()
+  await until('playing behind', async () => (await at()) > before)
+
+  // Pages are drawn as they come into view, and their words can be selected.
+  const shown = page.locator('.page:not([hidden])')
+  const sheet = shown.locator('.pdf-page')
+  await until('page 1', async () => (await sheet.first().innerText()).includes('XYZZYPAGE 1'))
+  assert.equal(await sheet.count(), 12)
+  assert((await shown.locator('canvas').count()) < 12, 'far pages wait')
+  const ink = await sheet
+    .first()
+    .locator('canvas')
+    .evaluate((c) => {
+      const { data } = c.getContext('2d').getImageData(0, 0, c.width, Math.floor(c.height / 4))
+      return data.some((v, i) => i % 4 === 0 && v < 100)
+    })
+  assert(ink, 'text is drawn')
+  await shot(page, 'pdf')
+  const wide = () => sheet.first().evaluate((e) => e.offsetWidth)
+  const fit = await wide()
+  await page.click('[aria-label="Zoom out"]')
+  await until('smaller', async () => Math.abs((await wide()) - fit * 0.75) < 2)
+  await sheet.last().scrollIntoViewIfNeeded()
+  await until('last page', async () => (await sheet.last().innerText()).includes('XYZZYPAGE 12'))
+  await until('first page let go', async () => (await sheet.first().locator('canvas').count()) === 0)
+
+  const go = async (name) => {
+    await page.keyboard.press('Control+o')
+    await page.keyboard.type(name)
+    await page.keyboard.press('Enter')
+    await until(name, async () => (await page.locator('.where').innerText()).includes(name))
+  }
+  await go('broken.pdf')
+  await until('damaged', async () => (await shown.innerText()).includes('can’t be shown'))
+  await go('talk.wav')
+  await until('on its own', async () => (await state('.page:not([hidden]) .player audio')).long === 30)
+  assert.deepEqual(d.errors, [])
+
+  // Nothing readable was written on the way.
+  await page.keyboard.press('Control+l')
+  await until('lock screen', () => inWindow(d, `!!document.querySelector('form.unlock')`))
+  for (const [p, data] of [...(await everyFile(d.home)), ...(await everyFile(d.config))])
+    assert(!/XYZZY(SOUND|PAGE)/.test(data.toString('latin1')), `readable media on disk: ${p}`)
+  await d.close()
+}
+
 const all = {
+  playing,
   remembering,
   tabbing,
   embedding,

@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { chromium } from 'playwright-core'
+import { pdf, wav } from './samples.mjs'
 
 const release = path.resolve(import.meta.dirname, '../release')
 const { version } = JSON.parse(await readFile(path.join(release, '../package.json'), 'utf8'))
@@ -75,6 +76,22 @@ try {
   await a.page.click('button.primary')
   await a.page.click('.cm-content')
   await a.page.keyboard.type('Written in the AppImage')
+  // Players and PDFs, whose parts are loaded from inside the app's archive.
+  for (const [name, data] of [
+    ['talk.wav', wav(3)],
+    ['paper.pdf', pdf('Read in the AppImage')],
+  ])
+    await a.page.evaluate(
+      ([n, b]) => window.bridge.call('attach', [n, Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]),
+      [name, data.toString('base64')],
+    )
+  await a.page.click('.tree [data-key="attachments/"]')
+  await a.page.click('.tree [data-key="attachments/paper.pdf"]')
+  await a.page.waitForSelector('.pdf-text >> text="Read in the AppImage"', { state: 'attached' })
+  await a.page.click('.tree [data-key="attachments/talk.wav"]')
+  await a.page.waitForFunction(() => Math.round(document.querySelector('.player audio')?.duration) === 3)
+  await a.page.click('.today-button')
+  await a.page.waitForSelector('.cm-content')
   const running = pids(a.port)
   assert(running.length >= 3)
   for (const p of running) assert.match(await readFile(`/proc/${p}/limits`, 'utf8'), /core file size\s+0\s+0/)
