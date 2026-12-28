@@ -4,6 +4,8 @@ What changed in each version, for people who use Graphite. The top section becom
 
 ## Unreleased
 
+## 0.4.0 (2026-12-28)
+
 Coming from 0.3.0, nothing needs converting, and you can update your devices one at a time. The fix for lines appearing twice works fully once they all have this version.
 
 **New**
