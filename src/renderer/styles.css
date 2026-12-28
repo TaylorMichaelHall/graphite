@@ -1663,11 +1663,21 @@ video.sound {
   font-weight: 600;
 }
 .pane {
-  padding: 20px 26px;
+  padding: 0 26px 20px;
   overflow: auto;
+  scroll-padding-top: 60px;
 }
-.pane > h2 {
-  margin-bottom: 12px;
+/* Stays put while the rest scrolls. */
+.pane > header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 -26px;
+  padding: 14px 18px 12px 26px;
+  background: var(--paper);
 }
 .pane > p {
   margin: 8px 0 14px;

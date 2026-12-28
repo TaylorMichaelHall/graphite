@@ -1814,7 +1814,12 @@ async function updating() {
   await page.locator('.settings .check', { hasText: 'Tell me about new versions' }).locator('input').check()
   await page.locator('.settings h3 >> text="Updates"').scrollIntoViewIfNeeded()
   await shot(page, 'updates-settings')
-  await page.click('.settings >> text="Done"')
+  // Closing is always in reach, however far down you are.
+  assert((await page.locator('.settings .pane').evaluate((e) => e.scrollTop)) > 100)
+  const top = (s) => page.locator(s).evaluate((e) => Math.round(e.getBoundingClientRect().top))
+  assert.equal(await top('.settings .pane > header'), await top('.settings .pane'), 'nothing shows above the title')
+  await page.click('.settings [aria-label="Close"]')
+  await page.waitForSelector('.settings', { state: 'detached' })
   await page.click('.sync.update >> text="Graphite 99.1.0 is out"')
   await shot(page, 'updates-sidebar')
   assert.deepEqual(await d.app.evaluate(() => globalThis.opened), [

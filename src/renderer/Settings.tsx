@@ -5,7 +5,7 @@ import type { BackupStatus, DeviceInfo, Settings as S, S3Config, SyncStatus, Upd
 import { Appearance } from './Appearance.tsx'
 import { api, on } from './api.ts'
 import { emptyS3, S3Fields } from './S3Fields.tsx'
-import { ago, ask, bytes, Modal } from './ui.tsx'
+import { ago, ask, bytes, IconButton, Modal } from './ui.tsx'
 
 export type Tab = 'appearance' | 'writing' | 'daily' | 'sync' | 'vault'
 const TABS: [Tab, string][] = [
@@ -46,15 +46,15 @@ export function Settings(p: Props) {
         <small>Graphite {p.version}</small>
       </nav>
       <div className="pane">
-        <h2>{TABS.find(([t]) => t === p.tab)![1]}</h2>
+        <header>
+          <h2>{TABS.find(([t]) => t === p.tab)![1]}</h2>
+          <IconButton icon="close" label="Close (Esc)" onClick={p.onClose} />
+        </header>
         {p.tab === 'appearance' && <Appearance settings={p.settings} change={p.change} />}
         {p.tab === 'writing' && <Writing {...p} />}
         {p.tab === 'daily' && <Daily {...p} />}
         {p.tab === 'sync' && <Sync {...p} />}
         {p.tab === 'vault' && <VaultPane {...p} />}
-        <div className="actions">
-          <button onClick={p.onClose}>Done</button>
-        </div>
       </div>
     </Modal>
   )
