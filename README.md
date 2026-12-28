@@ -22,7 +22,7 @@ Point it at a bucket and your notes stay in step on every device. There's no Syn
 
 ## Install
 
-On Linux, download the AppImage from [Releases](https://github.com/TaylorMichaelHall/graphite/releases/latest), make it executable and run it. It tells AppImage managers such as [Gear Lever](https://github.com/mijorus/gearlever) and [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) where to find new versions, so they can update it. Graphite itself never checks for updates.
+On Linux, download the AppImage from [Releases](https://github.com/TaylorMichaelHall/graphite/releases/latest), make it executable and run it. It tells AppImage managers such as [Gear Lever](https://github.com/mijorus/gearlever) and [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) where to find new versions, so they can update it. Graphite can also tell you when there's a new version. It asks first, and never downloads anything itself: if you agree, it asks GitHub once a day which version is the latest, which shows GitHub your IP address and nothing about you or your notes. You can change this in **Settings → Vault → Updates**.
 
 The macOS and Windows builds are unsigned and nobody has tested them yet.
 

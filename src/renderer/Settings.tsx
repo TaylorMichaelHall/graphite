@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Api } from '../shared/api.ts'
 import { DAILY_FORMATS, dailyPath, parseFormat } from '../shared/daily.ts'
-import type { BackupStatus, DeviceInfo, Settings as S, S3Config, SyncStatus } from '../shared/types.ts'
+import type { BackupStatus, DeviceInfo, Settings as S, S3Config, SyncStatus, UpdateStatus } from '../shared/types.ts'
 import { Appearance } from './Appearance.tsx'
 import { api, on } from './api.ts'
 import { emptyS3, S3Fields } from './S3Fields.tsx'
@@ -25,6 +25,7 @@ interface Props {
   setShowHidden: (v: boolean) => void
   sync: SyncStatus
   backup: BackupStatus | null
+  update: UpdateStatus | null
   version: string
   onDailyFormat: (format: string) => Promise<void>
   onExport: () => void
@@ -527,17 +528,54 @@ function Backups({ status: b }: { status: BackupStatus }) {
   )
 }
 
-function VaultPane({
-  backup,
-  settings: s,
-  change,
-  onExport,
-  onImport,
-  onUnused,
-  showHidden,
-  setShowHidden,
-  version,
-}: Props) {
+function Updates({ settings: s, change, update, version }: Props) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const check = async () => {
+    setError('')
+    setBusy(true)
+    await api.checkForUpdate().catch((e) => setError((e as Error).message))
+    setBusy(false)
+  }
+  return (
+    <>
+      <h3>Updates</h3>
+      <Check
+        label="Tell me about new versions"
+        note="Asks GitHub once a day while unlocked. It sees your IP address, as any website does, and nothing about you or your notes. Nothing is downloaded."
+        value={!!s.updates}
+        onChange={(updates) => change({ updates })}
+      />
+      <div className="setting">
+        <span role="status">
+          {update?.newer
+            ? `Graphite ${update.newer} is out. You have ${version}.`
+            : update?.checked
+              ? `You have the latest version, ${version}.`
+              : `You have Graphite ${version}.`}
+          {update?.checked && <small>Checked {ago(update.checked)}</small>}
+        </span>
+        {update?.newer ? (
+          <button onClick={() => void api.showUpdate().catch((e) => setError((e as Error).message))}>
+            See what’s new
+          </button>
+        ) : (
+          <button disabled={busy} onClick={() => void check()}>
+            {busy ? 'Checking…' : 'Check now'}
+          </button>
+        )}
+      </div>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
+  )
+}
+
+function VaultPane(p: Props) {
+  const { backup, settings: s, change, onExport, onImport, onUnused, showHidden, setShowHidden, version } = p
   const [stored, setStored] = useState<ReturnType<Api['storedFiles']> | null>(null)
   const [progress, setProgress] = useState('')
   const [pw, setPw] = useState({ old: '', next: '', again: '' })
@@ -677,6 +715,8 @@ function VaultPane({
           {changed.text}
         </p>
       )}
+
+      <Updates {...p} />
 
       <h3>Everything Graphite {version} stores</h3>
       <Check

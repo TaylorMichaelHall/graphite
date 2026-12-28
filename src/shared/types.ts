@@ -29,6 +29,8 @@ export interface Settings {
   fileSort: FileSort
   /** Lists daily notes latest first, whatever fileSort says. */
   newestDaysFirst: boolean
+  /** Whether to look for new versions of Graphite. Null until that's been answered. */
+  updates: boolean | null
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -55,6 +57,7 @@ export const DEFAULT_SETTINGS: Settings = {
   attachmentsFolder: 'attachments',
   fileSort: 'name',
   newestDaysFirst: true,
+  updates: null,
 }
 
 export interface Workspace {
@@ -154,6 +157,12 @@ export interface DeletedInfo {
   path: string
   blob: string
   time: number
+}
+
+export interface UpdateStatus {
+  /** The latest version, if it's newer than this one. */
+  newer: string | null
+  checked: number | null
 }
 
 export interface BackupStatus {

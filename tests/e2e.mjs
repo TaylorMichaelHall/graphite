@@ -47,6 +47,11 @@ const call = (page, name, ...args) =>
     },
     [name, args],
   )
+/** Locking ends the window's process, sometimes before the key press is reported back. */
+const lock = (page) =>
+  page.keyboard.press('Control+l').catch((e) => {
+    if (!/crashed|closed/.test(e.message)) throw e
+  })
 const text = (page, p) => call(page, 'readText', p).then((r) => r.text)
 const openNote = async (page, name) => {
   await page.keyboard.press('Control+o')
@@ -997,7 +1002,7 @@ async function secrecy() {
   await page.keyboard.press('Control+End')
   await page.keyboard.type(' LASTWORDS')
   const pid = await processId(d)
-  await page.keyboard.press('Control+l') // straight after typing, before autosave
+  await lock(page) // straight after typing, before autosave
   await until('lock screen', () => inWindow(d, `!!document.querySelector('form.unlock')`))
   assert.notEqual(await processId(d), pid, 'the old window process is gone')
   assert.equal(await inWindow(d, `document.body.innerText.includes('XYZZY')`), false)
@@ -1683,7 +1688,7 @@ async function playing() {
   assert.deepEqual(d.errors, [])
 
   // Nothing readable was written on the way.
-  await page.keyboard.press('Control+l')
+  await lock(page)
   await until('lock screen', () => inWindow(d, `!!document.querySelector('form.unlock')`))
   for (const [p, data] of [...(await everyFile(d.home)), ...(await everyFile(d.config))])
     assert(!/XYZZY(SOUND|PAGE)/.test(data.toString('latin1')), `readable media on disk: ${p}`)
@@ -1774,7 +1779,53 @@ async function backingUp() {
   await again.close()
 }
 
+async function updating() {
+  const d = await launch('updating')
+  const { page } = d
+  // GitHub is stubbed, and every address asked for is kept.
+  await d.app.evaluate(({ shell }) => {
+    const at = 'https://github.com/TaylorMichaelHall/graphite/releases'
+    globalThis.asked = []
+    globalThis.opened = []
+    globalThis.fetch = async (url) => {
+      globalThis.asked.push(url)
+      return new Response(null, { status: 302, headers: { location: `${at}/tag/v99.1.0` } })
+    }
+    shell.openExternal = async (url) => void globalThis.opened.push(url)
+  })
+  const asked = () => d.app.evaluate(() => globalThis.asked.length)
+  await create(d)
+  await page.waitForSelector('.ask-updates')
+  await until('window drawn', async () => (await page.screenshot()).length > 0)
+  await shot(page, 'updates-ask')
+  assert.equal(await asked(), 0, 'nothing is asked before you agree')
+  await page.click('.ask-updates >> text="No"')
+  await page.waitForSelector('.ask-updates', { state: 'detached' })
+  await until('saved', async () => (await call(page, 'getSettings')).updates === false)
+  assert.equal(await asked(), 0)
+
+  // Asking by hand works while it's off, and puts nothing in the sidebar.
+  await page.keyboard.press('Control+,')
+  await page.click('.settings nav >> text="Vault"')
+  await page.click('.settings >> text="Check now"')
+  await until('told', async () => (await page.innerText('.settings')).includes('Graphite 99.1.0 is out. You have'))
+  assert.equal(await asked(), 1)
+  assert.equal(await page.locator('.sync.update').count(), 0)
+  await page.locator('.settings .check', { hasText: 'Tell me about new versions' }).locator('input').check()
+  await page.locator('.settings h3 >> text="Updates"').scrollIntoViewIfNeeded()
+  await shot(page, 'updates-settings')
+  await page.click('.settings >> text="Done"')
+  await page.click('.sync.update >> text="Graphite 99.1.0 is out"')
+  await shot(page, 'updates-sidebar')
+  assert.deepEqual(await d.app.evaluate(() => globalThis.opened), [
+    'https://github.com/TaylorMichaelHall/graphite/releases/tag/v99.1.0',
+  ])
+  assert.deepEqual(d.errors, [])
+  await d.close()
+}
+
 const all = {
+  updating,
   backingUp,
   playing,
   remembering,

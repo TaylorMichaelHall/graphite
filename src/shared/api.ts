@@ -17,6 +17,7 @@ import type {
   StoredFile,
   SyncStatus,
   UnusedMedia,
+  UpdateStatus,
   VersionInfo,
   Workspace,
 } from './types.ts'
@@ -89,6 +90,10 @@ export interface Api {
   export(req: ExportRequest): { count: number; path: string } | null
   saveCopy(path: string): string | null
   storedFiles(): { root: string; files: StoredFile[]; outside: { path: string; what: string }[] }
+  updateStatus(): UpdateStatus
+  checkForUpdate(): UpdateStatus
+  /** Opens the newer version's page in the browser. */
+  showUpdate(): void
   openExternal(url: string): void
   flushed(): void
 }
@@ -98,6 +103,7 @@ export interface Events {
   sync: SyncStatus
   settings: Settings
   backup: BackupStatus
+  update: UpdateStatus
   /** Save anything unsaved, then call flushed(). */
   flush: null
   progress: { label: string; done: number; total: number | null } | null

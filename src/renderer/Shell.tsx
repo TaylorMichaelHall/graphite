@@ -12,6 +12,7 @@ import type {
   FileSort,
   Settings as S,
   SyncStatus,
+  UpdateStatus,
   Workspace,
 } from '../shared/types.ts'
 import { api, on } from './api.ts'
@@ -53,6 +54,7 @@ export function Shell({ app }: { app: AppState }) {
   const [index, setIndex] = useState<Files>(files.current)
   const [settings, setSettings] = useState<S>(null!)
   const [ws, setWs] = useState<Workspace>(null!)
+  const [update, setUpdate] = useState<UpdateStatus | null>(null)
   const [backup, setBackup] = useState<BackupStatus | null>(null)
   const [sync, setSync] = useState<SyncStatus>({
     state: 'off',
@@ -243,6 +245,7 @@ export function Shell({ app }: { app: AppState }) {
       setTabs(start)
       setSync(await api.syncStatus())
       setBackup(await api.backupStatus())
+      setUpdate(await api.updateStatus())
       setReady(true)
     })().catch(fail)
 
@@ -254,6 +257,7 @@ export function Shell({ app }: { app: AppState }) {
       }),
       on('sync', setSync),
       on('backup', setBackup),
+      on('update', setUpdate),
       on('settings', (saved) => {
         const s = { ...saved, ...pendingPatch.current }
         setSettings(s)
@@ -676,6 +680,22 @@ export function Shell({ app }: { app: AppState }) {
             />
           </section>
           <footer>
+            {settings.updates === null && (
+              <div className="ask-updates">
+                <p>Tell you about new versions? Graphite would ask GitHub once a day.</p>
+                <button onClick={() => changeSettings({ updates: true })}>Yes</button>
+                <button onClick={() => changeSettings({ updates: false })}>No</button>
+              </div>
+            )}
+            {settings.updates && update?.newer && (
+              <button
+                className="sync update"
+                title="See what’s new and download it, in your browser"
+                onClick={() => void api.showUpdate().catch(fail)}
+              >
+                Graphite {update.newer} is out
+              </button>
+            )}
             {backup?.late && (
               <button
                 className="sync error late"
@@ -886,6 +906,7 @@ export function Shell({ app }: { app: AppState }) {
           settings={settings}
           sync={sync}
           backup={backup}
+          update={update}
           version={app.version}
           onClose={overlayClose}
           change={changeSettings}

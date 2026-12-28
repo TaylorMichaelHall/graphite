@@ -314,8 +314,23 @@ aside > footer {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sync.late {
+.sync.late,
+.sync.update {
   flex-basis: 100%;
+}
+.sync.update {
+  color: var(--link);
+  font-weight: 600;
+}
+.ask-updates {
+  flex-basis: 100%;
+  padding: 5px 6px 8px;
+}
+.ask-updates p {
+  margin: 0 0 8px;
+}
+.ask-updates button + button {
+  margin-left: 8px;
 }
 .sync.error {
   color: var(--danger);

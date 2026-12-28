@@ -16,6 +16,7 @@ import {
   shell,
 } from 'electron'
 import { findVaults } from '../core/obsidian.ts'
+import { RELEASES } from '../core/releases.ts'
 import { writeAtomic } from '../core/store.ts'
 import type { Api, Events } from '../shared/api.ts'
 import { basename, join } from '../shared/paths.ts'
@@ -24,6 +25,7 @@ import { Config } from './config.ts'
 import { disableCoreDumps } from './coredumps.ts'
 import { runExport } from './export.ts'
 import { checkFolder, Session } from './session.ts'
+import { Updates } from './updates.ts'
 
 // ---- where Chromium keeps its files
 //
@@ -57,6 +59,8 @@ const send = <K extends keyof Events>(name: K, value: Events[K]) => {
   if (win && !win.isDestroyed()) win.webContents.send('event:' + name, value)
 }
 
+const updates = new Updates(app.getVersion(), (s) => send('update', s))
+
 function open(): Session {
   if (!current) throw new Error('The vault is locked.')
   return current
@@ -64,6 +68,7 @@ function open(): Session {
 
 function applySettings(s: Settings) {
   settings = s
+  updates.use(s.updates === true)
   // So menus and file dialogs match the window.
   nativeTheme.themeSource = s.theme
   if (win && !win.isDestroyed()) win.webContents.setZoomFactor(Math.min(2, Math.max(0.7, s.interfaceScale / 100)))
@@ -108,6 +113,7 @@ function lock(finalSync = true): Promise<void> {
     const s = current
     current = null
     settings = null
+    updates.use(false)
     nativeTheme.themeSource = 'system'
     if (s) {
       if (win && !win.isDestroyed()) {
@@ -266,6 +272,12 @@ const api: Handlers = {
       },
     ],
   }),
+  updateStatus: () => updates.status(),
+  checkForUpdate: () => updates.check(),
+  showUpdate: async () => {
+    const { newer } = updates.status()
+    await shell.openExternal(newer ? `${RELEASES}/tag/v${newer}` : RELEASES)
+  },
   openExternal: async (url) => {
     if (!/^(https?|mailto):/i.test(url)) throw new Error('Graphite only opens web and email links.')
     await shell.openExternal(url)
