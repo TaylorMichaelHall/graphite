@@ -108,7 +108,7 @@ jobs:
 
           ---
 
-          Alpha software: keep a backup of anything you can’t lose (Settings → Vault → Export).
+          Alpha software: keep a backup of anything you can’t lose (Settings → Vault → Backups).
 
           On Linux, download the `.AppImage`. The macOS and Windows builds are unsigned and untested.
           EOF
