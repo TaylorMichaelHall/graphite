@@ -211,6 +211,38 @@ async function editing() {
   await until('restore', async () => (await text(page, 'Allotment.md')).includes('Runner'))
   await page.keyboard.press('Escape')
 
+  // Pasting a picture whose name is taken in another folder still shows the new one.
+  await call(page, 'createNote', 'trip/leaf.png', '')
+  await call(page, 'createNote', 'Leaves.md', '![[trip/leaf.png]]\n')
+  await until('listed', () => page.locator('.tree .row', { hasText: 'Leaves' }).count())
+  await openNote(page, 'Leaves')
+  await page.evaluate(
+    async (b) => {
+      const el = document.querySelector('.cm-content')
+      const dataTransfer = new DataTransfer()
+      dataTransfer.items.add(new File([new Uint8Array(b)], 'leaf.png', { type: 'image/png' }))
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dataTransfer, bubbles: true, cancelable: true }))
+    },
+    [...png],
+  )
+  await until('pasted', async () => (await editorText(page)).includes('![[leaf 2.png]]'))
+
+  // Media no note uses.
+  await page.evaluate(async (b) => window.bridge.call('attach', ['spare.png', new Uint8Array(b)]), [...png])
+  await page.keyboard.press('Control+,')
+  await page.click('.settings nav >> text="Vault"')
+  await page.click('.setting >> text="Review…"')
+  await page.waitForSelector('.trash [role=option]')
+  assert.deepEqual(await page.locator('.trash [role=option] strong').allInnerTexts(), ['spare.png'])
+  await page.click('.trash [role=option]')
+  await until('picture', () => page.evaluate(() => document.querySelector('.picture-preview img')?.naturalWidth === 1))
+  await shot(page, 'unused')
+  await page.click('.modal >> text="Move to trash"')
+  await page.waitForSelector('text=/^Every picture/')
+  assert((await call(page, 'deleted')).some((d) => d.path === 'attachments/spare.png'))
+  await call(page, 'erase', ['attachments/spare.png'])
+  await page.click('.modal >> text="Close"')
+
   // A busier month, for the calendar and dark theme.
   for (let i = 1; i < 24; i++) {
     if (i % 5 === 0) continue

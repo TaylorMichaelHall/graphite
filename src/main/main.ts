@@ -182,7 +182,7 @@ const api: Handlers = {
   attach: async (name, data) => {
     const s = open()
     const { attachmentsFolder } = await s.settings()
-    return s.vault.createUnique(join(attachmentsFolder.replace(/^\/+|\/+$/g, ''), name), data)
+    return s.vault.createUnique(join(attachmentsFolder.replace(/^\/+|\/+$/g, ''), name), data, true)
   },
   rename: (moves) => open().vault.rename(moves),
   remove: (paths) => open().vault.remove(paths),
@@ -193,6 +193,7 @@ const api: Handlers = {
       .map((v) => ({ ...v, deviceName: open().deviceName(v.device) })),
   versionText: (b) => open().vault.versionText(b),
   deleted: () => open().vault.deleted(),
+  unused: () => open().vault.unused(),
   restore: (p, b) => open().vault.restore(p, b),
   undelete: (paths) => open().vault.undelete(paths),
   erase: (paths) => open().vault.erase(paths),

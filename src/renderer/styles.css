@@ -1682,6 +1682,21 @@ main {
   color: var(--lead);
   font-size: 13px;
 }
+.picture-preview {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--desk);
+  border-radius: 6px;
+  padding: 14px;
+}
+.picture-preview img {
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
 .history pre {
   margin: 0;
   overflow: auto;

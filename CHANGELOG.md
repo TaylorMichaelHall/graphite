@@ -4,6 +4,10 @@ What changed in each version, for people who use Graphite. The top section becom
 
 ## Unreleased
 
+- **Unused media.** Settings → Vault → Unused media lists the pictures, recordings, videos and PDFs that no note uses, so you can look at them and move them to the trash.
+- Fixed adding a picture with the same name as one in another folder, which could show the wrong picture in a note. The new one now gets a number.
+- Renaming or moving a picture or note also updates links written as `![text](path)` and `[text](path)`. Before, only `[[links]]` were updated.
+
 ## 0.3.0 (2026-12-25)
 
 - **Update Graphite on all your devices together.** This version stores vaults in a new, smaller way that 0.2.1 and earlier can't read. A device you haven't updated keeps its notes and still sends its changes, but shows a sync error and gets nothing new until you update it. Your vault is converted by itself.

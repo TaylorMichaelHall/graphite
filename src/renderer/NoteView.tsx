@@ -62,7 +62,7 @@ interface Props {
 const MIME: Record<string, string> = { svg: 'image/svg+xml', jpg: 'image/jpeg' }
 
 /** Pictures decrypted for the open note. They exist only as in-memory blobs. */
-class Pictures {
+export class Pictures {
   private urls = new Map<string, Promise<string | null>>()
   get(path: string): Promise<string | null> {
     const blob = files.current.list.find((f) => f.path === path)?.blob

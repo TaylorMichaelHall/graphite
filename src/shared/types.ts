@@ -134,6 +134,12 @@ export interface FileInfo {
   words: number
 }
 
+export interface UnusedMedia {
+  files: FileInfo[]
+  /** Notes that can't be read, so what they use isn't known. */
+  unread: string[]
+}
+
 export interface VersionInfo {
   blob: string | null
   time: number

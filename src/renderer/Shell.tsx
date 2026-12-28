@@ -31,6 +31,7 @@ import { Trash } from './Trash.tsx'
 import { Tree } from './Tree.tsx'
 import type { How, Tabs } from './tabs.ts'
 import { activeTab, blankTab, closeTabs, moveTab, newTabs, openIn, renameIn, replaceIn, stepTab } from './tabs.ts'
+import { Unused } from './Unused.tsx'
 import type { MenuItem } from './ui.tsx'
 import { ask, ContextMenu, Icon, IconButton, isMac, mod } from './ui.tsx'
 
@@ -42,6 +43,7 @@ type Overlay =
   | { kind: 'export'; scope: ExportScope }
   | { kind: 'import' }
   | { kind: 'trash' }
+  | { kind: 'unused' }
   | { kind: 'tags' }
   | null
 
@@ -447,7 +449,8 @@ export function Shell({ app }: { app: AppState }) {
     })
 
   /** Moves files to the trash straight away: it's easily undone, so there's no need to ask. */
-  const remove = async (items: Item[]) => {
+  const remove = (items: Item[]) => toTrash(items).catch(fail)
+  const toTrash = async (items: Item[]) => {
     const paths = filesIn(
       index.list.map((f) => f.path),
       items,
@@ -455,17 +458,13 @@ export function Shell({ app }: { app: AppState }) {
     if (!paths.length) return
     const { path } = items[0]!
     const name = isMarkdown(path) ? titleOf(path) : basename(path)
-    try {
-      await saveAll()
-      await api.remove(paths)
-      const open = target && paths.includes(target.path) ? target.path : null
-      const shut = now.current.tabs.list.filter((t) => t.target && paths.includes(t.target.path)).map((t) => t.id)
-      if (shut.length) shutTabs(shut, false)
-      setUndo({ text: `Moved ${items.length > 1 ? `${items.length} items` : name} to the trash`, paths, open })
-      await refresh()
-    } catch (e) {
-      fail(e)
-    }
+    await saveAll()
+    await api.remove(paths)
+    const open = target && paths.includes(target.path) ? target.path : null
+    const shut = now.current.tabs.list.filter((t) => t.target && paths.includes(t.target.path)).map((t) => t.id)
+    if (shut.length) shutTabs(shut, false)
+    setUndo({ text: `Moved ${items.length > 1 ? `${items.length} items` : name} to the trash`, paths, open })
+    await refresh()
   }
   const undelete = async (paths: string[], show?: string | null) => {
     await api.undelete(paths)
@@ -849,6 +848,14 @@ export function Shell({ app }: { app: AppState }) {
           onClose={overlayClose}
         />
       )}
+      {overlay?.kind === 'unused' && (
+        <Unused
+          list={index.list}
+          save={saveAll}
+          onTrash={(paths) => toTrash(paths.map((path) => ({ path, folder: false })))}
+          onClose={overlayClose}
+        />
+      )}
       {undo && (
         <div className="toast" role="status">
           {undo.text}
@@ -869,6 +876,7 @@ export function Shell({ app }: { app: AppState }) {
           onClose={overlayClose}
           change={changeSettings}
           onDailyFormat={changeDailyFormat}
+          onUnused={() => setOverlay({ kind: 'unused' })}
           onImport={() => setOverlay({ kind: 'import' })}
           onExport={() => startExport({ kind: 'vault' })}
           showHidden={ws.showHidden}

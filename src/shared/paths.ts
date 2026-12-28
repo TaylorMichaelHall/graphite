@@ -2,6 +2,9 @@
 
 export const isMarkdown = (p: string) => /\.md$/i.test(p)
 export const isImage = (p: string) => /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i.test(p)
+/** Pictures, sound, video and PDFs. */
+export const isMedia = (p: string) =>
+  isImage(p) || /\.(tiff?|heic|ico|mp3|wav|m4a|ogg|oga|opus|flac|aac|3gp|mp4|m4v|mov|mkv|webm|ogv|avi|pdf)$/i.test(p)
 export const isHidden = (p: string) => p.split('/').some((s) => s.startsWith('.'))
 export const basename = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 export const dirname = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')

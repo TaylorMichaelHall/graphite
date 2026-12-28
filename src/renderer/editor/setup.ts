@@ -20,8 +20,9 @@ import type { Command } from '@codemirror/view'
 import { drawSelection, dropCursor, EditorView, keymap, placeholder } from '@codemirror/view'
 import { CALLOUT_TYPES } from '../../shared/callouts.ts'
 import { findLanguage } from '../../shared/languages.ts'
+import { LinkResolver } from '../../shared/links.ts'
 import { headingsIn } from '../../shared/parts.ts'
-import { basename, dirname, isHidden, isMarkdown } from '../../shared/paths.ts'
+import { dirname, isHidden, isMarkdown } from '../../shared/paths.ts'
 import { TAG_NAME } from '../../shared/tags.ts'
 import { api } from '../api.ts'
 import { files } from '../files.ts'
@@ -232,7 +233,9 @@ async function insertFiles(view: EditorView, list: File[], at: number, onError: 
       const name = pasted ? `Pasted image ${stamp}.${EXT[f.type] ?? 'bin'}` : f.name.replace(/[\\/:*?"<>|#^[\]]/g, '-')
       const path = await api.attach(name, new Uint8Array(await f.arrayBuffer()))
       const pos = Math.min(at, view.state.doc.length)
-      const insert = `![[${basename(path)}]]`
+      // The file list may not have caught up with the new file yet.
+      const links = new LinkResolver(new Set([...files.current.list.map((x) => x.path), path]))
+      const insert = `![[${links.linkText(path)}]]`
       view.dispatch({
         changes: { from: pos, insert },
         selection: { anchor: pos + insert.length },

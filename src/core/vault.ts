@@ -3,8 +3,8 @@ import { promisify } from 'node:util'
 import { gunzip, gzip } from 'node:zlib'
 import type { DailyNames } from '../shared/daily.ts'
 import { dateOfDaily, isoDate } from '../shared/daily.ts'
-import { LinkResolver, parseWikiLinks } from '../shared/links.ts'
-import { basename, dirname, isHidden, isMarkdown, join, normalizePath, titleOf } from '../shared/paths.ts'
+import { encodePath, LinkResolver, namesIn, parsePathLinks, parseWikiLinks } from '../shared/links.ts'
+import { basename, dirname, isHidden, isMarkdown, isMedia, join, normalizePath, titleOf } from '../shared/paths.ts'
 import type { SearchFilter } from '../shared/search.ts'
 import { fold, locate, parseQuery } from '../shared/search.ts'
 import type { FoundTag, TagInfo } from '../shared/tags.ts'
@@ -16,6 +16,7 @@ import type {
   SaveResult,
   SearchHit,
   StoredFile,
+  UnusedMedia,
   VersionInfo,
 } from '../shared/types.ts'
 import { SEARCH_LIMIT, WORKSPACE_PATH } from '../shared/types.ts'
@@ -449,13 +450,17 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     })
   }
 
-  /** Creates a file under a free name, adding a number if it has to. */
-  createUnique(path: string, content: string | Uint8Array): Promise<string> {
+  /**
+   * Creates a file under a free name, adding a number if it has to. With `alone`,
+   * no file in any folder may have that name, so links by name can't mix them up.
+   */
+  createUnique(path: string, content: string | Uint8Array, alone = false): Promise<string> {
     path = normalizePath(path)
     return this.run(async () => {
       const m = path.match(/^(.*?)(\.[^./]+)?$/s)!
+      const names = new Set(alone ? this.paths().map((x) => basename(x).toLowerCase()) : [])
       let p = path
-      for (let n = 2; this.taken(p); n++) p = `${m[1]} ${n}${m[2] ?? ''}`
+      for (let n = 2; this.taken(p) || names.has(basename(p).toLowerCase()); n++) p = `${m[1]} ${n}${m[2] ?? ''}`
       await this.put(p, content)
       return p
     })
@@ -755,6 +760,42 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     return out
   }
 
+  /** Pictures and other media that no note uses. When unsure, a file counts as used. */
+  async unused(): Promise<UnusedMedia> {
+    const media = this.list().filter((f) => isMedia(f.path) && !isHidden(f.path))
+    const names = new Set(media.map((f) => basename(f.path).toLowerCase()))
+    const links = new LinkResolver(this.paths())
+    const used = new Set<string>()
+    const mentioned = new Set<string>()
+    const unread: string[] = []
+    for (const [p, e] of [...this.files]) {
+      const note = isMarkdown(p)
+      if (!e.b || !(note || (/\.(canvas|json|html?)$/i.test(p) && !isHidden(p)))) continue
+      let body: string
+      try {
+        body = this.texts.get(e.b) ?? (note ? await this.text(e.b) : text.decode(await this.getObject(e.b)))
+      } catch {
+        unread.push(p)
+        continue
+      }
+      // What a link leads to is certain. Any other mention of a name counts for every file called that.
+      let rest = ''
+      let at = 0
+      for (const l of [...parseWikiLinks(body), ...parsePathLinks(body)].sort((a, b) => a.from - b.from)) {
+        const to = links.resolve(l.target)
+        if (!to) continue
+        used.add(to)
+        rest += `${body.slice(at, l.from)}\n`
+        at = l.to
+      }
+      for (const n of namesIn(rest + body.slice(at), names)) mentioned.add(n)
+    }
+    return {
+      files: media.filter((f) => !used.has(f.path) && !mentioned.has(basename(f.path).toLowerCase())),
+      unread,
+    }
+  }
+
   /** What every file in the vault folder is for. */
   async describe(): Promise<StoredFile[]> {
     const what = new Map<string, string>()
@@ -1022,20 +1063,35 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
 
 /** Points links at files' new names, leaving headings and aliases alone. */
 function relink(src: string, before: LinkResolver, after: LinkResolver, map: Map<string, string>): string {
+  /** Where a link should lead now, or null if it can stay as it is. */
+  const moved = (target: string): string | null => {
+    const old = target && before.resolve(target)
+    if (!old) return null
+    const to = map.get(old) ?? old
+    // Follow a rename even when the old text happens to work.
+    return after.resolve(target) === to && (!map.has(old) || titleOf(old) === titleOf(to)) ? null : to
+  }
+  const edits: { from: number; to: number; text: string }[] = []
+  for (const l of parseWikiLinks(src)) {
+    const to = moved(l.target)
+    if (!to) continue
+    const from = l.from + (l.embed ? 3 : 2)
+    const length = src.slice(from, l.to).match(/^[^\]|#]*/)![0].length
+    edits.push({ from, to: from + length, text: after.linkText(to) })
+  }
+  for (const l of parsePathLinks(src)) {
+    const to = moved(l.target)
+    if (!to) continue
+    // Other apps read these as paths, so only a bare name becomes one.
+    const short = !l.target.includes('/') && after.resolve(basename(to)) === to
+    const text = (l.target.startsWith('/') ? '/' : '') + (short ? basename(to) : to)
+    edits.push({ from: l.from, to: l.to, text: encodePath(text, l.angled) })
+  }
   let out = ''
   let at = 0
-  for (const l of parseWikiLinks(src)) {
-    const old = l.target && before.resolve(l.target)
-    const to = old && (map.get(old) ?? old)
-    if (!to || after.resolve(l.target) === to) {
-      // Still resolves, but follow a rename even when the old text happens to work.
-      if (!old || !map.has(old) || titleOf(old) === titleOf(to || '')) continue
-    }
-    const raw = src.slice(l.from, l.to)
-    const open = l.embed ? 3 : 2
-    const rest = raw.slice(open).match(/^[^\]|#]*/)![0].length
-    out += src.slice(at, l.from) + raw.slice(0, open) + after.linkText(to as string) + raw.slice(open + rest)
-    at = l.to
+  for (const e of edits.sort((a, b) => a.from - b.from)) {
+    out += src.slice(at, e.from) + e.text
+    at = e.to
   }
   return out + src.slice(at)
 }

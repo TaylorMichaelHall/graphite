@@ -15,6 +15,7 @@ import type {
   Settings,
   StoredFile,
   SyncStatus,
+  UnusedMedia,
   VersionInfo,
   Workspace,
 } from './types.ts'
@@ -56,6 +57,8 @@ export interface Api {
   search(query: string, filter: SearchFilter): SearchHit[]
   tags(): TagInfo[]
   backlinks(path: string): Backlink[]
+  /** Pictures and other media that no note uses. */
+  unused(): UnusedMedia
 
   getSettings(): Settings
   setSettings(patch: Partial<Settings>): Settings

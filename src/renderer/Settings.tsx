@@ -28,6 +28,7 @@ interface Props {
   onDailyFormat: (format: string) => Promise<void>
   onExport: () => void
   onImport: () => void
+  onUnused: () => void
   onClose: () => void
 }
 
@@ -471,7 +472,7 @@ export function describeSync(s: SyncStatus): string {
   return s.lastSync ? `Synced ${ago(s.lastSync)}` : 'Connecting…'
 }
 
-function VaultPane({ settings: s, change, onExport, onImport, showHidden, setShowHidden, version }: Props) {
+function VaultPane({ settings: s, change, onExport, onImport, onUnused, showHidden, setShowHidden, version }: Props) {
   const [stored, setStored] = useState<ReturnType<Api['storedFiles']> | null>(null)
   const [message, setMessage] = useState('')
   const [progress, setProgress] = useState('')
@@ -511,6 +512,13 @@ function VaultPane({ settings: s, change, onExport, onImport, showHidden, setSho
         placeholder="Top of the vault"
         onChange={(v) => change({ attachmentsFolder: v.replace(/^\/+|\/+$/g, '') })}
       />
+      <div className="setting">
+        <span>
+          Unused media
+          <small>Pictures, recordings, videos and PDFs that no note uses.</small>
+        </span>
+        <button onClick={onUnused}>Review…</button>
+      </div>
 
       <h3>Import and export</h3>
       <div className="setting">

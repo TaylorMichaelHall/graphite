@@ -156,3 +156,77 @@ test('search and backlinks', async () => {
   expect(m.text.slice(m.from, m.to)).toBe('planted')
   expect(find('garden')[0]!.path).toBe('Garden.md')
 })
+
+const png = (n: number) => new Uint8Array([137, 80, 78, 71, n])
+
+test('rename follows standard links and pictures too', async () => {
+  const v = await make()
+  await v.create('attachments/my photo (1).png', png(1))
+  await v.create('attachments/dot.png', png(2))
+  await v.create('Plan.md', '')
+  await v.create(
+    'log.md',
+    [
+      '![a|200](attachments/my%20photo%20%281%29.png "Title")',
+      '![b](<attachments/my photo (1).png>)',
+      '[![c](./attachments/dot.png)](https://example.com/attachments/dot.png)',
+      '![d](dot.png) ![[dot.png|50]]',
+      '[plan](Plan.md#Top) [gone](nowhere.png) [top](#Top)',
+    ].join('\n'),
+  )
+  await v.rename([
+    ['attachments/my photo (1).png', 'pics/new photo (2).png'],
+    ['attachments/dot.png', 'pics/spot.png'],
+    ['Plan.md', 'deep/Scheme.md'],
+  ])
+  expect((await contents(v))['log.md']).toBe(
+    [
+      '![a|200](pics/new%20photo%20%282%29.png "Title")',
+      '![b](<pics/new photo %282%29.png>)',
+      '[![c](pics/spot.png)](https://example.com/attachments/dot.png)',
+      '![d](spot.png) ![[spot.png|50]]',
+      '[plan](Scheme.md#Top) [gone](nowhere.png) [top](#Top)',
+    ].join('\n'),
+  )
+  expect((await v.unused()).files).toEqual([])
+})
+
+test('an attached file never shares its name with one in another folder', async () => {
+  const v = await make()
+  await v.create('some/long/trip/Photo.png', png(1))
+  expect(await v.createUnique('attachments/photo.png', png(2), true)).toBe('attachments/photo 2.png')
+  expect(await v.createUnique('attachments/photo.png', png(3))).toBe('attachments/photo.png')
+})
+
+test('unused media leaves out anything a note might use', async () => {
+  const v = await make()
+  const used = [
+    'wiki.png',
+    'a/standard (1).png',
+    'a/relative.jpg',
+    'a/in html.png',
+    'cover.webp',
+    'Caf\u00e9 100%.png',
+    'board.png',
+    'talk.pdf',
+  ]
+  for (const [i, p] of used.entries()) await v.create(p, png(i))
+  for (const p of ['twin.png', 'b/twin.png', 'old.png', 'clip.mp4', '.hidden/x.png', 'data.csv'])
+    await v.create(p, png(99))
+  await v.create('gone.md', '![[old.png]]')
+  await v.remove(['gone.md'])
+  await v.create(
+    'x/note.md',
+    [
+      '---\ncover: "cover.webp"\n---',
+      '![[WIKI.png|300]] ![](a/standard%20(1).png)',
+      '![](../a/relative.jpg) <img src="../a/in%20html.png">',
+      '![](../Cafe%CC%81%20100%25.png) [slides](talk.pdf)',
+      '![[b/twin.png]]',
+    ].join('\n'),
+  )
+  await v.create('plan.canvas', '{"nodes":[{"file":"board.png"}]}')
+  const { files, unread } = await v.unused()
+  expect(files.map((f) => f.path).sort()).toEqual(['clip.mp4', 'old.png', 'twin.png'])
+  expect(unread).toEqual([])
+})

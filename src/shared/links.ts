@@ -29,6 +29,79 @@ export function parseWikiLinks(text: string, offset = 0): WikiLink[] {
   return out
 }
 
+export interface PathLink {
+  /** Where the path is, without any <> around it or #heading after it. */
+  from: number
+  to: number
+  /** The path as a file name, with %20 and the like decoded. */
+  target: string
+  /** Whether it's written as <path>. */
+  angled: boolean
+}
+
+const PATH =
+  /\]\([ \t]*(?:<([^<>\n]*)>|((?:\\.|[^()\s<>\\]|\([^()\n]*\)| (?! *["')]))+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*\)/g
+
+/** Links and pictures written the standard way, [text](path) and ![text](path). Web addresses are left out. */
+export function parsePathLinks(text: string): PathLink[] {
+  const out: PathLink[] = []
+  for (const m of text.matchAll(PATH)) {
+    const angled = m[1] !== undefined
+    const raw = (m[1] ?? m[2]!).replace(/#.*$/, '')
+    if (!raw || /^([a-z][a-z\d+.-]*:|\/\/)/i.test(raw)) continue
+    const from = m.index + m[0].indexOf(angled ? '<' : raw) + (angled ? 1 : 0)
+    const target = decode(raw.replace(/\\([!-/:-@[-`{-~])/g, '$1')).replace(/^\.\//, '')
+    out.push({ from, to: from + raw.length, target, angled })
+  }
+  return out
+}
+
+function decode(s: string) {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
+
+/** Writes a path so it can go in [text](path). */
+export const encodePath = (path: string, angled: boolean) =>
+  path.replace(angled ? /[%()<>#?"\\]/g : /[%()<>#?"\\\s]/g, (c) =>
+    c === '(' ? '%28' : c === ')' ? '%29' : encodeURIComponent(c),
+  )
+
+/**
+ * Which of `names` (lower case, with an extension) are written anywhere in a
+ * text, however they're written: in HTML, properties, or links that lead nowhere.
+ */
+export function namesIn(text: string, names: ReadonlySet<string>): Set<string> {
+  const out = new Set<string>()
+  const longest = Math.max(0, ...[...names].map((n) => n.length))
+  const scan = (line: string) => {
+    for (const m of line.matchAll(/\.[a-z\d]+/g)) {
+      const end = m.index + m[0].length
+      for (let i = m.index; i >= Math.max(0, end - longest); i--) {
+        const name = line.slice(i, end)
+        if (names.has(name)) out.add(name)
+      }
+    }
+  }
+  for (const raw of text.split('\n')) {
+    if (!raw.includes('.')) continue
+    const line = raw.normalize('NFC').toLowerCase()
+    scan(line)
+    // Each run on its own, so a stray % doesn't stop the rest from being read.
+    if (line.includes('%'))
+      scan(
+        line
+          .replace(/(?:%[\da-f]{2})+/g, decode)
+          .normalize('NFC')
+          .toLowerCase(),
+      )
+  }
+  return out
+}
+
 /** Resolves link targets the way Obsidian does: exact path first, then by title. */
 export class LinkResolver {
   private byPath = new Map<string, string>()
