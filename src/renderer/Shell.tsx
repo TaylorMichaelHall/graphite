@@ -799,6 +799,8 @@ export function Shell({ app }: { app: AppState }) {
                   folds={ws.folds[t.target.path] ?? []}
                   outline={ws.outline && isMarkdown(t.target.path)}
                   onOutline={toggleOutline}
+                  onThisDayFolded={ws.onThisDayFolded}
+                  onFoldOnThisDay={() => setWs((w) => ({ ...w, onThisDayFolded: !w.onThisDayFolded }))}
                   onOpen={(x, tab) => open(x, tab ? 'tab' : 'push')}
                   onLink={followLink}
                   onTag={(q) => setOverlay({ kind: 'search', q })}

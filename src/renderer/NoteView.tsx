@@ -51,6 +51,8 @@ interface Props {
   /** What was folded when this note was last open. */
   folds: number[]
   outline: boolean
+  /** Whether “On this day” is folded up. */
+  onThisDayFolded: boolean
   handle: React.RefObject<NoteHandle | null>
   onOpen(t: Target, tab: boolean): void
   onLink(target: string, heading: string, tab?: boolean): void
@@ -59,6 +61,7 @@ interface Props {
   onGone(path: string): void
   onDay(step: number): void
   onOutline(): void
+  onFoldOnThisDay(): void
   onError(message: string | null): void
 }
 
@@ -277,7 +280,14 @@ function Note(p: Props) {
           )}
           <div ref={host} className="editor" />
           {day && active && settings.onThisDay && (
-            <OnThisDay day={day} settings={settings} index={index} onOpen={(to, tab) => p.onOpen({ path: to }, tab)} />
+            <OnThisDay
+              day={day}
+              settings={settings}
+              index={index}
+              folded={p.onThisDayFolded}
+              onFold={p.onFoldOnThisDay}
+              onOpen={(to, tab) => p.onOpen({ path: to }, tab)}
+            />
           )}
           {links.length > 0 && (
             <section className="backlinks">

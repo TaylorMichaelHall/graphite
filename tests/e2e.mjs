@@ -1577,6 +1577,23 @@ async function remembering() {
   )
   await shot(page, 'on-this-day')
 
+  // Its heading folds it up, for every day and the next time too.
+  const heading = list.locator('h2 button')
+  await heading.click()
+  await until('folded', async () => (await list.innerText()).trim() === 'On this day')
+  assert.equal(await heading.getAttribute('aria-expanded'), 'false')
+  // The arrow turns to point at the heading's side.
+  await until('arrow turned', () =>
+    heading.locator('.icon').evaluate((el) => getComputedStyle(el).transform === 'none'),
+  )
+  await shot(page, 'on-this-day-folded')
+  await openNote(page, '2023-05-04')
+  await until('folded there too', async () => (await list.innerText()).trim() === 'On this day')
+  await openNote(page, '2024-05-04')
+  await until('remembered', async () => (await call(page, 'getWorkspace')).onThisDayFolded)
+  await heading.click()
+  await until('unfolded', async () => (await list.innerText()).includes('rode to the coast'))
+
   // It follows changes to those notes.
   const old = await call(page, 'readText', 'daily_notes/2023-05-04.md')
   await call(page, 'saveText', 'daily_notes/2023-05-04.md', 'rode home', old.blob)

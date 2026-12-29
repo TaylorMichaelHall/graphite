@@ -4,18 +4,22 @@ import { body, excerpt } from '../shared/parts.ts'
 import type { Settings } from '../shared/types.ts'
 import { api } from './api.ts'
 import type { Files } from './files.ts'
-import { wantsTab } from './ui.tsx'
+import { Icon, wantsTab } from './ui.tsx'
 
 /** What was written on the same date in the years before. */
 export function OnThisDay({
   day,
   settings,
   index,
+  folded,
+  onFold,
   onOpen,
 }: {
   day: Date
   settings: Settings
   index: Files
+  folded: boolean
+  onFold(): void
   onOpen(path: string, tab: boolean): void
 }) {
   const [found, setFound] = useState<{ path: string; day: Date; text: string }[]>([])
@@ -41,8 +45,15 @@ export function OnThisDay({
   if (!found.length) return null
   return (
     <section className="backlinks on-this-day">
-      <h2>On this day</h2>
-      <ul>
+      <h2>
+        <button aria-expanded={!folded} onClick={onFold}>
+          On this day
+          <span className={`twist ${folded ? '' : 'open'}`}>
+            <Icon name="right" />
+          </span>
+        </button>
+      </h2>
+      <ul hidden={folded}>
         {found.map((d) => (
           <li key={d.path}>
             <button

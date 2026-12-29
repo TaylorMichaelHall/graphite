@@ -70,6 +70,8 @@ export interface Workspace {
   showHidden: boolean
   recent: string[]
   outline: boolean
+  /** Whether “On this day” is folded up, in every daily note. */
+  onThisDayFolded: boolean
   /** Open notes, in order. The active one is also in lastFile. */
   tabs: { path: string; cursor: number; scroll: number }[]
   /** What's folded in each note, as numbers standing for its headings and list items. */
@@ -86,6 +88,7 @@ export const DEFAULT_WORKSPACE: Workspace = {
   showHidden: false,
   recent: [],
   outline: false,
+  onThisDayFolded: false,
   tabs: [],
   folds: {},
 }

@@ -857,6 +857,16 @@ main {
 .backlinks + .backlinks {
   margin-top: 24px;
 }
+.on-this-day h2 button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: calc(100% + 20px);
+  font-weight: inherit;
+}
+.on-this-day h2 .twist {
+  display: flex;
+}
 .on-this-day small {
   color: var(--lead);
   font-weight: normal;

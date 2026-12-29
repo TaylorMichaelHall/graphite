@@ -4,6 +4,7 @@ What changed in each version, for people who use Graphite. The top section becom
 
 ## Unreleased
 
+- Click “On this day” under a daily note to fold it up, and again to bring it back. It stays the way you left it, in every daily note.
 - Settings has a close button in the corner that's always in view. Before, the only one was at the bottom, after scrolling.
 
 ## 0.4.0 (2026-12-28)
