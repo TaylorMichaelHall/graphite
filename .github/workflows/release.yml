@@ -54,7 +54,7 @@ jobs:
   mac:
     name: Build for macOS
     needs: tag
-    runs-on: macos-latest
+    runs-on: macos-26-intel # Builds for both kinds of Mac. The Apple silicon runners are often all taken: github.com/orgs/community/discussions/211885
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
