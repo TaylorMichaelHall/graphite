@@ -114,6 +114,7 @@ jobs:
           EOF
           before=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)
           [ -z "$before" ] || printf '\n[Every change since %s](https://github.com/%s/compare/%s...%s)\n' "${before#v}" "$GITHUB_REPOSITORY" "$before" "$GITHUB_REF_NAME" >> notes.md
+          printf '\n[Notes for earlier versions](https://github.com/%s/blob/%s/CHANGELOG.md)\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
           gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --title "Graphite ${GITHUB_REF_NAME#v}" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}

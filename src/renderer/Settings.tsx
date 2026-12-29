@@ -6,6 +6,7 @@ import { Appearance } from './Appearance.tsx'
 import { api, on } from './api.ts'
 import { emptyS3, S3Fields } from './S3Fields.tsx'
 import { ago, ask, bytes, IconButton, Modal } from './ui.tsx'
+import { MIN_PASSWORD, WeakPassword } from './WeakPassword.tsx'
 
 export type Tab = 'appearance' | 'writing' | 'daily' | 'sync' | 'vault'
 const TABS: [Tab, string][] = [
@@ -590,7 +591,7 @@ function VaultPane(p: Props) {
   )
   const changePassword = async () => {
     setChanged(null)
-    if (pw.next.length < 8) return setChanged({ text: 'Use at least 8 characters.', error: true })
+    if (pw.next.length < MIN_PASSWORD) return setChanged({ text: 'Use at least 8 characters.', error: true })
     if (pw.next !== pw.again) return setChanged({ text: 'The two new passwords don’t match.', error: true })
     setChanging(true)
     try {
@@ -706,6 +707,7 @@ function VaultPane(p: Props) {
             />
           </label>
         ))}
+        <WeakPassword password={pw.next} />
         <button disabled={changing}>
           {changing ? 'Changing…' : newKey ? 'Change password and key' : 'Change password'}
         </button>

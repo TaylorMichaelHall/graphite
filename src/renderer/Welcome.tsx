@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { AppState, S3Config } from '../shared/types.ts'
 import { api, on } from './api.ts'
 import { emptyS3, S3Fields } from './S3Fields.tsx'
+import { MIN_PASSWORD, WeakPassword } from './WeakPassword.tsx'
 
 type Mode = { kind: 'unlock'; path: string; name: string } | { kind: 'create' } | { kind: 'clone' } | { kind: 'list' }
 
@@ -73,7 +74,7 @@ export function Welcome({ state, reload, onOpen }: { state: AppState; reload: ()
     if (mode.kind === 'unlock') return void attempt('Unlocking…', () => api.unlock(mode.path, password))
     if (!folder.trim()) return setError('Choose a folder for the vault.')
     if (mode.kind === 'create') {
-      if (password.length < 8) return setError('Use at least 8 characters. A few unrelated words work well.')
+      if (password.length < MIN_PASSWORD) return setError('Use at least 8 characters. A few unrelated words work well.')
       if (password !== again) return setError('The two passwords don’t match.')
       return void attempt('Creating…', () => api.createVault(folder.trim(), password))
     }
@@ -132,6 +133,7 @@ export function Welcome({ state, reload, onOpen }: { state: AppState; reload: ()
             <p>Your notes live in one folder, encrypted with a password only you know.</p>
             {folderField}
             {passwordField('Password', true)}
+            <WeakPassword password={password} />
             <label className="field">
               <span>Password again</span>
               <input

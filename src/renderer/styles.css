@@ -152,7 +152,7 @@ input[type="range"] {
 .welcome button.primary {
   padding: 9px 14px;
 }
-.welcome .caution {
+.caution {
   border-left: 3px solid var(--danger);
   padding-left: 12px;
 }
@@ -1724,6 +1724,10 @@ video.sound {
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
   align-items: end;
+}
+.password .weak {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 .password button {
   justify-self: start;

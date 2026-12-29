@@ -3,6 +3,7 @@ import { basename, titleOf } from '../shared/paths.ts'
 import type { ExportFormat, ExportScope } from '../shared/types.ts'
 import { api, on } from './api.ts'
 import { Modal } from './ui.tsx'
+import { MIN_PASSWORD, WeakPassword } from './WeakPassword.tsx'
 
 const FORMATS: { id: ExportFormat; name: string; one: string | null; many: string; vaultOnly?: boolean }[] = [
   {
@@ -72,7 +73,7 @@ export function ExportDialog({ scope, vault, onClose }: { scope: ExportScope; va
   const run = async (e: React.FormEvent) => {
     e.preventDefault()
     if (format === '7z') {
-      if (password.length < 8) return setError('Use at least 8 characters. A few unrelated words work well.')
+      if (password.length < MIN_PASSWORD) return setError('Use at least 8 characters. A few unrelated words work well.')
       if (password !== again) return setError('The two passwords don’t match.')
     }
     setBusy('Exporting…')
@@ -138,6 +139,7 @@ export function ExportDialog({ scope, vault, onClose }: { scope: ExportScope; va
                 required
               />
             </label>
+            <WeakPassword password={password} />
             <p>Use a long password that isn’t your vault password. If you forget it, the archive can’t be opened.</p>
             <p>Opens with Ark or 7z on Linux, 7-Zip on Windows and Keka on a Mac. File names are encrypted too.</p>
           </div>
