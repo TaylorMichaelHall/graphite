@@ -12,7 +12,7 @@ import { refreshEmbeds } from './editor/embed.ts'
 import { foldAll, foldKeys, restoreFolds, unfoldAll } from './editor/fold.ts'
 import type { PreviewHost } from './editor/preview.ts'
 import { refreshPreview } from './editor/preview.ts'
-import { editorSetup } from './editor/setup.ts'
+import { editorSetup, formatting } from './editor/setup.ts'
 import { canShow, FileView } from './FileView.tsx'
 import type { Files } from './files.ts'
 import { files } from './files.ts'
@@ -38,6 +38,7 @@ export interface NoteHandle {
   save(): Promise<void>
   position(): { cursor: number; scroll: number }
   folds(): number[]
+  format(index: number): void
   fold(all: boolean): void
   focus(): void
 }
@@ -205,6 +206,10 @@ function Note(p: Props) {
         move: (to, rename) => buffer.move(to, rename),
         position: () => ({ cursor: v.state.selection.main.head, scroll: scroller.current?.scrollTop ?? 0 }),
         folds: () => foldKeys(v.state),
+        format: (index) => {
+          formatting[index]?.run(v)
+          v.focus()
+        },
         fold: (all) => (all ? foldAll : unfoldAll)(v),
         focus: () => v.focus(),
       }

@@ -4,7 +4,12 @@ import { api, on } from './api.ts'
 import { emptyS3, S3Fields } from './S3Fields.tsx'
 import { MIN_PASSWORD, WeakPassword } from './WeakPassword.tsx'
 
-type Mode = { kind: 'unlock'; path: string; name: string } | { kind: 'create' } | { kind: 'clone' } | { kind: 'list' }
+type Mode =
+  | { kind: 'restore'; source: string }
+  | { kind: 'unlock'; path: string; name: string }
+  | { kind: 'create' }
+  | { kind: 'clone' }
+  | { kind: 'list' }
 
 const nameOf = (p: string) => p.split(/[\\/]/).filter(Boolean).at(-1) ?? p
 
@@ -27,6 +32,7 @@ export function Welcome({ state, reload, onOpen }: { state: AppState; reload: ()
   const [mode, setMode] = useState<Mode>(
     first ? { kind: 'unlock', path: first.path, name: first.name } : { kind: 'create' },
   )
+  const [destination, setDestination] = useState('')
   const [folder, setFolder] = useState('')
   const [password, setPassword] = useState('')
   const [again, setAgain] = useState('')
@@ -72,6 +78,8 @@ export function Welcome({ state, reload, onOpen }: { state: AppState; reload: ()
     e.preventDefault()
     if (busy) return
     if (mode.kind === 'unlock') return void attempt('Unlocking…', () => api.unlock(mode.path, password))
+    if (mode.kind === 'restore')
+      return void attempt('Verifying and restoring…', () => api.restoreVault(mode.source, destination, password))
     if (!folder.trim()) return setError('Choose a folder for the vault.')
     if (mode.kind === 'create') {
       if (password.length < MIN_PASSWORD) return setError('Use at least 8 characters. A few unrelated words work well.')
@@ -116,6 +124,30 @@ export function Welcome({ state, reload, onOpen }: { state: AppState; reload: ()
   return (
     <main className="welcome">
       <form onSubmit={submit} className={mode.kind}>
+        {mode.kind === 'restore' && (
+          <>
+            <h1>Restore a backup</h1>
+            <p className="path">{mode.source}</p>
+            <p>Graphite will check the files and open a new copy with sync off. The backup stays intact.</p>
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() =>
+                void api
+                  .recoveryParent()
+                  .then((p) => p && setDestination(p))
+                  .catch((e) => setError(e.message))
+              }
+            >
+              Choose destination…
+            </button>
+            {destination && <p className="path">New folder inside {destination}</p>}
+            {passwordField('Password when backed up')}
+            <button className="primary" disabled={!destination || !!busy}>
+              {busy || 'Restore and open copy'}
+            </button>
+          </>
+        )}
         {mode.kind === 'unlock' && (
           <>
             <h1>{mode.name}</h1>
@@ -210,6 +242,23 @@ export function Welcome({ state, reload, onOpen }: { state: AppState; reload: ()
           )}
           <button type="button" onClick={openOther}>
             Open a folder
+          </button>
+          <button
+            type="button"
+            disabled={!!busy}
+            onClick={() =>
+              void api
+                .pickFolder('Choose a dated Graphite backup')
+                .then((f) => {
+                  if (!f) return
+                  if (f.kind !== 'vault') return setError('Choose the dated folder containing the backup.')
+                  setDestination('')
+                  setMode({ kind: 'restore', source: f.path })
+                })
+                .catch((e) => setError(e.message))
+            }
+          >
+            Restore a backup
           </button>
           {mode.kind !== 'clone' && (
             <button type="button" onClick={go('clone')}>

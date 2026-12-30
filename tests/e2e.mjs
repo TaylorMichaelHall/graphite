@@ -1769,6 +1769,16 @@ async function backingUp() {
   for (const [p, data] of await everyFile(folder))
     assert(!/XYZZY|Plan|Later/.test(p + data.toString('latin1')), `readable backup: ${p}`)
 
+  await page.click('.settings >> text="Browse backups"')
+  await page.fill('.recovery input[type=password]', PASSWORD)
+  await page.click('.recovery button.primary')
+  await page.click('.recovery li >> text="Plan.md"')
+  await until('backup preview', async () => (await page.innerText('.recovery pre')) === 'XYZZYBACKUP one')
+  await page.click('.recovery button.primary')
+  await page.waitForSelector('.where >> text="Plan 2.md"')
+  assert.equal(await text(page, 'Plan 2.md'), 'XYZZYBACKUP one')
+  await page.keyboard.press('Control+,')
+  await page.click('.settings nav >> text="Vault"')
   // The drive goes away, and comes back.
   await rename(folder, `${folder}-away`)
   await page.click('.settings >> text="Back up now"')
@@ -1790,6 +1800,21 @@ async function backingUp() {
   const [latest, ...others] = await readdir(folder)
   assert.deepEqual(others, [])
   assert.notEqual(latest, second)
+  const restored = await launch('guided-restore')
+  const choose = async (dir) =>
+    restored.app.evaluate(({ dialog }, p) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] })
+    }, dir)
+  await choose(path.join(folder, latest))
+  await restored.page.click('text="Restore a backup"')
+  await choose(restored.home)
+  await restored.page.click('text="Choose destination…"')
+  await restored.page.fill('input[type=password]', PASSWORD)
+  await restored.page.click('button.primary')
+  await restored.page.waitForSelector('.shell')
+  assert.equal(await text(restored.page, 'Plan.md'), 'XYZZYBACKUP one')
+  assert((await readdir(path.join(folder, latest))).includes('backup.json'))
+  await restored.close()
   const other = await launch('restoring')
   await call(other.page, 'unlock', path.join(folder, latest), PASSWORD)
   assert.equal(await text(other.page, 'Plan.md'), 'XYZZYBACKUP one')
@@ -1959,7 +1984,61 @@ async function coding() {
   await d.close()
 }
 
+async function journalTools() {
+  const d = await launch('journal-tools')
+  const { page } = d
+  try {
+    await create(d)
+    await call(page, 'createNote', 'daily_notes/2024-03-01.md', 'Early spring')
+    await call(page, 'createNote', 'daily_notes/2025/2025-08-01.md', 'Late summer')
+    const p = 'Summer.md'
+    await call(page, 'createNote', p, 'First draft')
+    await call(page, 'saveText', p, 'Second draft', (await call(page, 'readText', p)).blob)
+    await page.waitForSelector('.tree >> text="Summer"')
+    await openNote(page, 'Summer')
+    const run = async (q) => {
+      await page.keyboard.press('Control+p')
+      await page.getByPlaceholder('Find a command').fill(q)
+      await page.keyboard.press('Enter')
+    }
+    await run('Pin note')
+    await run('Add to favorites')
+    await page.waitForSelector('.shortcuts >> text="Favorites"')
+    assert.equal(await page.locator('.shortcuts button').count(), 2)
+    await run('Earlier versions')
+    await page.locator('.history li button').nth(1).click()
+    await page.waitForSelector('.history .removed')
+    assert.match(await page.innerText('.history .removed'), /First draft/)
+    assert.match(await page.innerText('.history .added'), /Second draft/)
+    await page.selectOption('.compare select', '-1')
+    await until('preview', async () => (await page.innerText('.history pre')) === 'First draft')
+    await page.keyboard.press('Escape')
+    await run('Journal timeline')
+    await page.waitForSelector('.feed >> text="Early spring"')
+    assert.match(await page.locator('.feed article').first().innerText(), /Late summer/)
+    await page.selectOption('.timeline select', '2024-03')
+    assert.equal(await page.locator('.feed article').count(), 1)
+    await page.click('.feed article button')
+    await page.waitForSelector('.where >> text=/2024-03-01/')
+    await page.locator('.shortcuts button').first().click()
+    await until('opened favorite', async () => (await editorText(page)) === 'Second draft')
+    await page.keyboard.press('Control+a')
+    await run('Bold')
+    await until('formatting from palette', async () => (await editorText(page)) === '**Second draft**')
+    await run('Rename or move')
+    await page.fill('dialog input', 'Daylight.md')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('.shortcuts button[title="Daylight.md"]')
+    await until('workspace', async () => (await call(page, 'getWorkspace')).pinned.includes('Daylight.md'))
+    assert.deepEqual((await call(page, 'getWorkspace')).favorites, ['Daylight.md'])
+    assert.deepEqual(d.errors, [])
+  } finally {
+    await d.close()
+  }
+}
+
 const all = {
+  journalTools,
   coding,
   updating,
   backingUp,

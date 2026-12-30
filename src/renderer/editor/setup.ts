@@ -249,6 +249,16 @@ async function insertFiles(view: EditorView, list: File[], at: number, onError: 
   }
 }
 
+export const formatting = [
+  { label: 'Bold', key: 'Mod-b', run: toggle('**') },
+  { label: 'Italic', key: 'Mod-i', run: toggle('*') },
+  { label: 'Inline code', key: 'Mod-e', run: toggle('`') },
+  { label: 'Highlight', key: 'Mod-Shift-h', run: toggle('==') },
+  { label: 'Strikethrough', key: 'Mod-Shift-x', run: toggle('~~') },
+  { label: 'Insert link', key: 'Mod-k', run: link },
+  { label: 'Toggle checkbox', key: 'Mod-Enter', run: toggleTask },
+]
+
 export interface SetupOptions {
   host: PreviewHost
   hint: string
@@ -292,19 +302,7 @@ export function editorSetup(o: SetupOptions): Extension {
     previewHost.of(o.host),
     livePreview,
     folding,
-    Prec.high(
-      keymap.of([
-        { key: 'Mod-b', run: toggle('**') },
-        { key: 'Mod-i', run: toggle('*') },
-        { key: 'Mod-e', run: toggle('`') },
-        { key: 'Mod-Shift-h', run: toggle('==') },
-        { key: 'Mod-Shift-x', run: toggle('~~') },
-        { key: 'Mod-k', run: link },
-        { key: 'Mod-Enter', run: toggleTask },
-        { key: 'Enter', run: fenceEnter },
-        ...markdownKeymap,
-      ]),
-    ),
+    Prec.high(keymap.of([...formatting, { key: 'Enter', run: fenceEnter }, ...markdownKeymap])),
     keymap.of([
       ...closeBracketsKeymap,
       ...completionKeymap,

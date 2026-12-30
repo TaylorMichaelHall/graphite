@@ -2,6 +2,9 @@ import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 
 const PATHS = {
+  commands: 'M6 6H4a2 2 0 1 1 2-2v8a2 2 0 1 1-2-2h8a2 2 0 1 1-2 2V4a2 2 0 1 1 2 2H6',
+  star: 'M8 1.5l2 4.2 4.5.6-3.3 3.2.8 4.5-4-2.1L4 14l.8-4.5-3.3-3.2L6 5.7z',
+  pin: 'M6 2h7l-1 2v4l2 2H5l2-2V4zM9.5 10v4.5',
   lock: 'M4.5 7V5a3.5 3.5 0 0 1 7 0v2M3.5 7h9v6.5h-9z',
   search: 'M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9ZM10.5 10.5 14 14',
   note: 'M9 2.5H3.5v11h9V6M9 2.5 12.5 6M9 2.5V6h3.5M8 8v3.5M6.25 9.75h3.5',

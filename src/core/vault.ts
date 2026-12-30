@@ -82,6 +82,8 @@ export interface OpenOptions {
   deviceId: string
   deviceName: string
   now?: () => number
+  verifyBackup?: boolean
+  signal?: AbortSignal
   changesLimit?: number
 }
 
@@ -138,7 +140,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     const next = await Vault.takeNewKey(folder, mine, password)
     const v = new Vault(root, next?.header ?? mine, next?.keys ?? c.openHeader(mine, password), o)
     try {
-      await v.load()
+      await v.load(o.verifyBackup, o.signal)
     } catch (e) {
       await v.close()
       throw e
@@ -172,7 +174,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     return null
   }
 
-  private async load() {
+  private async load(verifyBackup = false, signal?: AbortSignal) {
     const manifests: Manifest[] = []
     for (const f of await this.folder.list('devices')) {
       const id = deviceOfKey(f.key)
@@ -186,6 +188,22 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
             : e
         }),
       )
+    }
+    // Normal sync can skip unavailable objects. Recovery must catch them before merging.
+    if (verifyBackup) {
+      const checked = new Set<string>()
+      for (const m of manifests) {
+        for (const id of Vault.refs(m.files, m.index)) {
+          signal?.throwIfAborted()
+          if (checked.has(id)) continue
+          try {
+            await this.getObject(id)
+          } catch {
+            throw new Error('A file in this backup is missing or damaged. Try another backup.')
+          }
+          checked.add(id)
+        }
+      }
     }
     const own = manifests.find((m) => m.device === this.deviceId)
     if (own) {

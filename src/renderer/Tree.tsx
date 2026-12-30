@@ -17,6 +17,7 @@ export interface TreeActions {
   newFolder(parent: string): void
   rename(path: string, folder: boolean): void
   remove(items: Item[]): void
+  marks(path: string): MenuItem[]
   history(path: string): void
   export(path: string, folder: boolean): void
   move(items: Item[], into: string): void
@@ -258,6 +259,7 @@ export function Tree({
         { label: 'Move to trash', run: () => trash(items) },
       ])
     popup(e, [
+      ...actions.marks(path),
       { label: 'Open in new tab', run: () => actions.open(path, true) },
       { label: 'Rename or move', run: () => actions.rename(path, false) },
       { label: 'Earlier versions', run: () => actions.history(path) },

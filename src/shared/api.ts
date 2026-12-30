@@ -75,6 +75,13 @@ export interface Api {
   devices(): DeviceInfo[]
   forgetDevice(id: string): void
 
+  restoreVault(source: string, parent: string, password: string): void
+  recoveryParent(): string | null
+  listBackups(): { path: string; time: number }[]
+  inspectBackup(source: string, password: string): string[]
+  backupText(path: string): string
+  recoverFile(path: string): string
+  closeBackup(): void
   backupStatus(): BackupStatus
   /** Asks for a folder to keep daily backups in, and makes the first. */
   chooseBackups(): void

@@ -2086,3 +2086,142 @@ input[type="color"] {
 .import p {
   margin: 10px 0;
 }
+
+.journal-nav,
+.timeline header,
+.compare {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.journal-nav {
+  margin: 0 12px 10px;
+}
+.journal-nav .today-button {
+  flex: 1;
+  margin: 0;
+}
+.journal-nav button {
+  padding: 8px;
+}
+.shortcuts {
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+}
+.shortcuts summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 3px 6px;
+  font-size: 14px;
+}
+.shortcuts div {
+  max-height: 15vh;
+  overflow: auto;
+}
+.shortcuts button {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+}
+.shortcuts button[aria-current="true"] {
+  background: var(--accent-soft);
+}
+.shortcuts svg {
+  flex: none;
+  color: var(--link);
+}
+.shortcuts span,
+.shortcuts small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shortcuts small {
+  margin-left: auto;
+  color: var(--lead);
+  max-width: 40%;
+}
+.timeline h2 {
+  flex: 1;
+}
+.feed {
+  height: 70vh;
+  overflow: auto;
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.feed article {
+  max-width: var(--note-width);
+  margin: auto;
+  padding: 25px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.feed article button {
+  background: none;
+  color: var(--link);
+  border: 0;
+  font-weight: 600;
+  padding: 4px 0;
+}
+.feed article div {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  margin-top: 10px;
+  font: var(--note-size) / var(--note-leading) var(--note-font);
+}
+.compare {
+  margin-top: 12px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.compare select {
+  max-width: min(380px, 48vw);
+}
+.history pre span {
+  display: block;
+}
+.history .removed {
+  background: color-mix(in srgb, #d55045 19%, transparent);
+}
+.history .added {
+  background: color-mix(in srgb, #32ab6e 21%, transparent);
+}
+.recovery p {
+  margin: 12px 0;
+}
+.recovery .history li button {
+  overflow-wrap: anywhere;
+}
+.recovery .field {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.modal.small.recovery .modal-body {
+  padding: 20px;
+}
+.modal.small.recovery form {
+  padding: 0;
+  gap: 4px;
+}
+.recovery .actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  .history {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 16vh minmax(0, 1fr);
+  }
+  .timeline header {
+    flex-wrap: wrap;
+  }
+  .timeline h2 {
+    flex-basis: 100%;
+  }
+}

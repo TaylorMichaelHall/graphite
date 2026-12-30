@@ -39,14 +39,17 @@ To run it from source, with Node 24 or later:
 - **Sound, video and PDFs.** `![[recording.m4a]]` and `![[film.mp4]]` play in the note. PDFs open in Graphite. They're decrypted only in memory.
 - **Code blocks** are colored for over 140 languages, in exports too. Typing ` ``` ` adds the closing line, and a button in the corner copies the code.
 - **Callouts, footnotes and tags** as in Obsidian: `> [!tip]`, closed ones with `[!tip]-`, `[^1]` and `^[inline]`, nested `#work/ideas`, and tags in a note's properties. Tags complete as you type (Tab picks one), and there's a list of them all.
+- **Favorites and pinned notes.** Right-click a file or open Note actions to pin it or add it to Favorites. Both lists live above Files in the sidebar and follow local moves and renames.
+- **Command palette.** Press Ctrl+P (⌘P on Mac), type part of an action’s name, and press Enter. Commands include formatting, tabs, settings, sync and exports.
 - **Tabs.** Ctrl+click or middle-click a note, link, day or search result to open it in a new one. They're still there after you lock and unlock.
 - **Outline and folding.** A panel beside the note lists its headings. Fold headings and list items with the arrows beside them; they stay folded next time.
 - **Search** the text of every note. Accents don't matter, "quotes" find an exact phrase, and you can limit it to a folder or dates.
 - **Daily notes** in `daily_notes/YYYY-MM-DD.md`, or a folder and date format you choose. Changing the format renames the notes you have and updates their links. The calendar shades each day by how much you wrote, and finds days you've filed in subfolders, such as one per year. Click the month's name to jump to any month of any year.
+- **Timeline.** Click Timeline beside Today’s note to read your daily notes from newest to oldest. Filter by month or click a date to open that entry.
 - **On this day.** Each daily note lists what you wrote on the same date in earlier years.
 - **Vaults.** Each is a folder protected by a master password. Lock with Ctrl+L, after inactivity, or on sleep.
-- **History** for every note, and a **trash** that keeps deleted notes until you empty it. Deleting forever also erases a note's earlier versions, on every device that syncs.
-- **Automatic backups.** Once a day while it's unlocked, the vault is copied to a folder you choose, still encrypted. The last 7 days with a backup are kept, and one for each of 6 months. Files that didn't change are shared between backups where the drive supports that (exFAT and FAT don't). To restore one, copy it off the backup drive and choose **Open a folder** on the lock screen.
+- **History** for every note, and a **trash** that keeps deleted notes until you empty it. In Earlier versions, select a revision and compare it with the current note or another revision. The restore button brings back the revision selected on the left. Deleting forever also erases a note's earlier versions, on every device that syncs.
+- **Automatic backups.** Once a day while it's unlocked, the vault is copied to a folder you choose, still encrypted. The last 7 days with a backup are kept, and one for each of 6 months. Files that didn't change are shared between backups where the drive supports that (exFAT and FAT don't). For one file, choose **Settings → Vault → Browse backups**. Graphite checks an encrypted copy in temporary storage, previews Markdown and adds a number to the restored file if the name is taken. For the whole vault, choose **Restore a backup** on the lock screen, select a dated backup folder and choose where to create a new copy. It opens with sync off. Both options need the password from the day of the backup and enough room for a full copy.
 - **Unused media.** Settings → Vault lists pictures, recordings, videos and PDFs that no note uses, to look through and move to the trash.
 - **Import** a folder of markdown, keeping its subfolders, pictures and note dates. From an Obsidian vault, its daily note folder, date format, template and attachment settings come too. **Export** a note, folder or vault as Markdown, web pages, PDF, Word or JSON, as an encrypted `.7z` of plain Markdown files that opens without Graphite (`7z x file.7z`), or as a backup of the vault itself.
 - **A file list for thousands of notes.** Pick several with Shift or Ctrl, drag them into folders, sort by name or date, or use the keyboard.
@@ -56,6 +59,7 @@ To run it from source, with Node 24 or later:
 | ------------------- | ------------------------ |
 | Ctrl+T              | Today's note             |
 | Ctrl+O              | Open or create a note    |
+| Ctrl+P              | Command palette          |
 | Ctrl+Shift+F        | Search every note        |
 | Ctrl+N, F2          | New note, rename or move |
 | Ctrl+B, I, E, K     | Bold, italic, code, link |

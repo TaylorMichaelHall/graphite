@@ -68,6 +68,8 @@ export interface Workspace {
   sidebar: boolean
   sidebarWidth: number
   showHidden: boolean
+  favorites: string[]
+  pinned: string[]
   recent: string[]
   outline: boolean
   /** Whether “On this day” is folded up, in every daily note. */
@@ -86,6 +88,8 @@ export const DEFAULT_WORKSPACE: Workspace = {
   sidebar: true,
   sidebarWidth: 272,
   showHidden: false,
+  favorites: [],
+  pinned: [],
   recent: [],
   outline: false,
   onThisDayFolded: false,

@@ -19,25 +19,29 @@ import { api, on } from './api.ts'
 import { applyTheme } from './appearance.ts'
 import { Calendar } from './Calendar.tsx'
 import { ExportDialog } from './Export.tsx'
+import { formatting } from './editor/setup.ts'
 import type { Files } from './files.ts'
 import { files } from './files.ts'
 import { History } from './History.tsx'
 import { ImportDialog } from './Import.tsx'
 import type { NoteHandle, Target } from './NoteView.tsx'
 import { NoteView } from './NoteView.tsx'
-import { QuickOpen, Search, Tags as TagList } from './Palette.tsx'
+import { type Command, Commands, QuickOpen, Search, Tags as TagList } from './Palette.tsx'
+import { Recovery } from './Recovery.tsx'
 import type { Tab as SettingsTab } from './Settings.tsx'
 import { describeSync, Settings } from './Settings.tsx'
 import { TabBar } from './TabBar.tsx'
+import { Timeline } from './Timeline.tsx'
 import { Trash } from './Trash.tsx'
 import { Tree } from './Tree.tsx'
 import type { How, Tabs } from './tabs.ts'
 import { activeTab, blankTab, closeTabs, moveTab, newTabs, openIn, renameIn, replaceIn, stepTab } from './tabs.ts'
 import { Unused } from './Unused.tsx'
 import type { MenuItem } from './ui.tsx'
-import { ask, ContextMenu, Icon, IconButton, isMac, mod, shortDate } from './ui.tsx'
+import { ask, ContextMenu, Icon, IconButton, isMac, mod, shortDate, wantsTab } from './ui.tsx'
 
 type Overlay =
+  | { kind: 'commands' | 'timeline' | 'recover' }
   | { kind: 'open' }
   | { kind: 'search'; q: string }
   | { kind: 'settings'; tab: SettingsTab }
@@ -390,6 +394,8 @@ export function Shell({ app }: { app: AppState }) {
     setWs((w) => ({
       ...w,
       recent: w.recent.map(fix),
+      favorites: [...new Set(w.favorites.map(fix))],
+      pinned: [...new Set(w.pinned.map(fix))],
       folds: Object.fromEntries(Object.entries(w.folds).map(([p, k]) => [fix(p), k])),
     }))
   }
@@ -555,7 +561,8 @@ export function Shell({ app }: { app: AppState }) {
     if (m && !e.altKey && !e.shiftKey) {
       if (k === 'l') return run(lock)
       if (document.querySelector('dialog[open]')) return
-      if (k === 'o' || k === 'p') return run(() => setOverlay({ kind: 'open' }))
+      if (k === 'p') return run(() => setOverlay({ kind: 'commands' }))
+      if (k === 'o') return run(() => setOverlay({ kind: 'open' }))
       if (k === 'n')
         return run(() => void newNote(target && !dateOfDaily(daily, target.path) ? dirname(target.path) : ''))
       if (k === 't') return run(() => openDay(new Date()))
@@ -610,6 +617,123 @@ export function Shell({ app }: { app: AppState }) {
     )
   }
 
+  const timeline = () =>
+    void saveAll()
+      .then(refresh)
+      .then(() => setOverlay({ kind: 'timeline' }))
+      .catch(fail)
+  const marks = (path: string) => {
+    const toggle = (key: 'favorites' | 'pinned') =>
+      setWs((w) => ({ ...w, [key]: w[key].includes(path) ? w[key].filter((p) => p !== path) : [path, ...w[key]] }))
+    return [
+      {
+        label: ws.favorites.includes(path) ? 'Remove from favorites' : 'Add to favorites',
+        run: () => toggle('favorites'),
+      },
+      { label: ws.pinned.includes(path) ? 'Unpin note' : 'Pin note', run: () => toggle('pinned') },
+    ]
+  }
+  const history = (path: string) =>
+    void saveAll()
+      .then(() => setOverlay({ kind: 'history', path }))
+      .catch(fail)
+  const paths = new Set(index.list.map((f) => f.path))
+  const shortcuts = (key: 'favorites' | 'pinned') => {
+    const items = ws[key].filter((p) => paths.has(p))
+    if (!items.length) return null
+    return (
+      <details className="shortcuts" open>
+        <summary>{key === 'pinned' ? 'Pinned' : 'Favorites'}</summary>
+        <div>
+          {items.map((path) => (
+            <button
+              key={path}
+              title={path}
+              aria-current={target?.path === path}
+              onClick={(e) => open({ path }, wantsTab(e) ? 'tab' : 'push')}
+              onAuxClick={(e) => e.button === 1 && open({ path }, 'tab')}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                setSorting({ x: e.clientX, y: e.clientY, items: marks(path) })
+              }}
+            >
+              <Icon name={key === 'pinned' ? 'pin' : 'star'} />
+              <span>{isMarkdown(path) ? titleOf(path) : basename(path)}</span>
+              <small>{dirname(path)}</small>
+            </button>
+          ))}
+        </div>
+      </details>
+    )
+  }
+  const commands = (): Command[] => {
+    const all: Command[] = [
+      { label: 'Open or create a note', shortcut: mod + 'O', run: () => setOverlay({ kind: 'open' }) },
+      { label: 'New note', shortcut: mod + 'N', run: () => void newNote(target && !day ? dirname(target.path) : '') },
+      { label: 'New folder', run: () => newFolder('') },
+      { label: 'Today’s note', shortcut: mod + 'T', run: () => openDay(new Date()) },
+      { label: 'Journal timeline', run: timeline },
+      { label: 'Search every note', shortcut: mod + 'Shift+F', run: () => setOverlay({ kind: 'search', q: '' }) },
+      { label: 'Browse tags', run: () => setOverlay({ kind: 'tags' }) },
+      { label: 'Toggle sidebar', shortcut: mod + '\\', run: toggleSidebar },
+      { label: 'Toggle outline', shortcut: mod + 'Shift+O', run: toggleOutline },
+      { label: 'New tab', run: newTab },
+      { label: 'Close tab', shortcut: mod + 'W', run: () => shutTabs([tabs.active]) },
+      { label: 'Reopen closed tab', shortcut: mod + 'Shift+T', run: reopenTab },
+      { label: 'Settings', shortcut: mod + ',', run: () => setOverlay({ kind: 'settings', tab: 'appearance' }) },
+      { label: 'Writing settings', run: () => setOverlay({ kind: 'settings', tab: 'writing' }) },
+      { label: 'Daily note settings', run: () => setOverlay({ kind: 'settings', tab: 'daily' }) },
+      { label: 'Sync settings', run: () => setOverlay({ kind: 'settings', tab: 'sync' }) },
+      { label: 'Vault settings and backups', run: () => setOverlay({ kind: 'settings', tab: 'vault' }) },
+      { label: 'Import folder', run: () => setOverlay({ kind: 'import' }) },
+      { label: 'Export vault', run: () => startExport({ kind: 'vault' }) },
+      { label: 'Open trash', run: () => setOverlay({ kind: 'trash' }) },
+      { label: 'Find unused media', run: () => setOverlay({ kind: 'unused' }) },
+      { label: 'Lock vault', shortcut: mod + 'L', run: lock },
+    ]
+    if (sync.state !== 'off')
+      all.push({
+        label: 'Sync now',
+        run: () =>
+          void saveAll()
+            .then(() => api.syncNow())
+            .catch(fail),
+      })
+    if (backup?.folder)
+      all.push(
+        { label: 'Restore from backup', run: () => setOverlay({ kind: 'recover' }) },
+        {
+          label: 'Back up now',
+          run: () =>
+            void saveAll()
+              .then(() => api.backUpNow())
+              .catch(fail),
+        },
+      )
+    if (info)
+      all.push(
+        ...marks(info.path),
+        { label: 'Earlier versions', run: () => history(info.path) },
+        { label: 'Rename or move', shortcut: 'F2', run: () => renameDialog(info.path, false) },
+        { label: 'Move to trash', run: () => void remove([{ path: info.path, folder: false }]) },
+      )
+    if (target && isMarkdown(target.path)) {
+      if (info) all.push({ label: 'Export note', run: () => startExport({ kind: 'note', path: target.path }) })
+      all.push(
+        { label: 'Fold everything', run: () => note.current?.fold(true) },
+        { label: 'Unfold everything', run: () => note.current?.fold(false) },
+        ...formatting.map(({ label, key }, i) => ({
+          label,
+          shortcut: key
+            .replace('Mod-', mod)
+            .replace('-', '+')
+            .replace(/([+⌘])([a-z])$/, (s) => s.toUpperCase()),
+          run: () => note.current?.format(i),
+        })),
+      )
+    }
+    return all
+  }
   return (
     <div
       className={`shell ${ws.sidebar ? '' : 'collapsed'}`}
@@ -624,9 +748,12 @@ export function Shell({ app }: { app: AppState }) {
               Lock
             </button>
           </header>
-          <button className="today-button" onClick={() => openDay(new Date())} title={`${mod}T`}>
-            Today’s note
-          </button>
+          <div className="journal-nav">
+            <button className="today-button" onClick={() => openDay(new Date())} title={`${mod}T`}>
+              Today’s note
+            </button>
+            <button onClick={timeline}>Timeline</button>
+          </div>
           <Calendar
             list={index.list}
             settings={{ ...settings, ...daily }}
@@ -634,6 +761,8 @@ export function Shell({ app }: { app: AppState }) {
             today={today}
             onOpen={openDay}
           />
+          {shortcuts('pinned')}
+          {shortcuts('favorites')}
           <section className="files">
             <header>
               <h2>Files</h2>
@@ -670,7 +799,8 @@ export function Shell({ app }: { app: AppState }) {
                 newFolder,
                 rename: renameDialog,
                 remove: (items) => void remove(items),
-                history: (path) => setOverlay({ kind: 'history', path }),
+                history,
+                marks,
                 export: (path, folder) => startExport({ kind: folder ? 'folder' : 'note', path }),
                 move: (items, into) => void moveInto(items, into).catch(fail),
                 moveDialog,
@@ -753,6 +883,11 @@ export function Shell({ app }: { app: AppState }) {
             disabled={!forward.length}
             onClick={() => go('forward')}
           />
+          <IconButton
+            icon="commands"
+            label={`Command palette (${mod}P)`}
+            onClick={() => setOverlay({ kind: 'commands' })}
+          />
           <button className="where" onClick={() => setOverlay({ kind: 'open' })} title={`Open a note (${mod}O)`}>
             {target ? target.path : 'Open a note'}
           </button>
@@ -827,10 +962,11 @@ export function Shell({ app }: { app: AppState }) {
           at={menu}
           onClose={() => setMenu(null)}
           items={[
+            ...marks(target.path),
             { label: 'Rename or move', run: () => renameDialog(target.path, false) },
             {
               label: 'Earlier versions',
-              run: () => void note.current?.save().then(() => setOverlay({ kind: 'history', path: target.path })),
+              run: () => history(target.path),
             },
             ...(isMarkdown(target.path)
               ? [
@@ -841,6 +977,29 @@ export function Shell({ app }: { app: AppState }) {
               : []),
             { label: 'Move to trash', run: () => void remove([{ path: target.path, folder: false }]) },
           ]}
+        />
+      )}
+      {overlay?.kind === 'recover' && (
+        <Recovery
+          onClose={overlayClose}
+          onRestore={(path) => {
+            overlayClose()
+            void refresh()
+              .then(() => open({ path }, 'tab'))
+              .catch(fail)
+          }}
+        />
+      )}
+      {overlay?.kind === 'commands' && <Commands commands={commands()} onClose={overlayClose} />}
+      {overlay?.kind === 'timeline' && (
+        <Timeline
+          list={index.list}
+          daily={daily}
+          onClose={overlayClose}
+          onOpen={(path, tab) => {
+            overlayClose()
+            open({ path }, tab ? 'tab' : 'push')
+          }}
         />
       )}
       {overlay?.kind === 'open' && (
@@ -913,6 +1072,7 @@ export function Shell({ app }: { app: AppState }) {
           onClose={overlayClose}
           change={changeSettings}
           onDailyFormat={changeDailyFormat}
+          onRecover={() => setOverlay({ kind: 'recover' })}
           onUnused={() => setOverlay({ kind: 'unused' })}
           onImport={() => setOverlay({ kind: 'import' })}
           onExport={() => startExport({ kind: 'vault' })}

@@ -223,6 +223,14 @@ const api: Handlers = {
   devices: () => open().devices(),
   forgetDevice: async (id) => void (await open().forgetDevice(id)),
 
+  recoveryParent: () =>
+    pick({ title: 'Choose where to create a restored vault', properties: ['openDirectory', 'createDirectory'] }),
+  restoreVault: (source, parent, password) => begin(() => Session.recover(source, parent, password, config, send)),
+  listBackups: () => open().recovery.list(),
+  inspectBackup: (source, password) => open().recovery.inspect(source, password),
+  backupText: (p) => open().recovery.preview(p),
+  recoverFile: (p) => open().recovery.restore(p),
+  closeBackup: () => open().recovery.close(),
   backupStatus: () => open().backups.status(),
   chooseBackups: async () => {
     const s = open()

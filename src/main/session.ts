@@ -15,6 +15,7 @@ import type { ImportResult, S3Config, Settings, SyncStatus, Workspace } from '..
 import { DEFAULT_SETTINGS, DEFAULT_WORKSPACE, SETTINGS_PATH, SYNC_PATH, WORKSPACE_PATH } from '../shared/types.ts'
 import { Backups } from './backups.ts'
 import type { Config, KnownVault } from './config.ts'
+import { Recovery, recoverCopy } from './recovery.ts'
 
 type Send = <K extends keyof Events>(name: K, value: Events[K]) => void
 type SyncFile = S3Config & { enabled: boolean }
@@ -23,6 +24,7 @@ const OFF: SyncStatus = { state: 'off', pending: false, lastSync: null, progress
 
 /** An unlocked vault, along with its sync and preferences. */
 export class Session {
+  readonly recovery: Recovery
   readonly backups: Backups
   private syncer: Syncer | null = null
   private abort: AbortController | null = null
@@ -36,6 +38,7 @@ export class Session {
     private config: Config,
     private send: Send,
   ) {
+    this.recovery = new Recovery(vault, () => this.backups.status().folder)
     vault.on('change', this.onChange)
     this.backups = new Backups(vault, entry, config, (s) => send('backup', s))
   }
@@ -50,6 +53,15 @@ export class Session {
     v.id = vault.header.id
     await config.save()
     return new Session(vault, v, config, send)
+  }
+
+  static async recover(source: string, parent: string, password: string, config: Config, send: Send) {
+    const vault = await recoverCopy(source, parent, password)
+    const entry = config.claim(vault.folder.root, 'new')
+    entry.id = vault.header.id
+    entry.deviceId = vault.deviceId
+    await config.save()
+    return new Session(vault, entry, config, send)
   }
 
   static async open(dir: string, password: string, config: Config, send: Send) {
@@ -120,6 +132,7 @@ export class Session {
       await Promise.race([this.syncer.sync().catch(() => {}), new Promise((r) => setTimeout(r, 6000))])
     }
     await this.stopSync()
+    await this.recovery.close().catch(() => {})
     await backedUp
     await this.vault.close()
   }

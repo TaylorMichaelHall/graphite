@@ -4,6 +4,12 @@ What changed in each version, for people who use Graphite. The top section becom
 
 ## Unreleased
 
+- Pin notes and keep favorites in two collapsible lists above Files.
+- Press Ctrl+P to find a command. Ctrl+O still opens notes.
+- Compare two versions of a note in Earlier versions. Added and removed lines are highlighted.
+- Browse automatic backups in Settings → Vault to recover a file without overwriting your work. Restore a whole vault from the lock screen into a new folder with sync off.
+- Open Timeline next to Today’s note to read daily entries together or browse a particular month.
+
 ## 0.4.1 (2026-12-29)
 
 - Graphite warns you when a new password would be easy to guess, and says why: for a new vault, when you change your password, and for an encrypted archive. You can still use it. The check happens on your computer.

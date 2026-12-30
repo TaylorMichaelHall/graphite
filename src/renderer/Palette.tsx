@@ -404,3 +404,49 @@ function Option({
     </li>
   )
 }
+
+export interface Command {
+  label: string
+  shortcut?: string
+  run(): void
+}
+
+export function Commands({ commands, onClose }: { commands: Command[]; onClose(): void }) {
+  const [q, setQ] = useState('')
+  const [i, setI] = useState(0)
+  const matches = commands
+    .map((c) => ({ ...c, score: q.trim() ? fuzzy(q.trim(), c.label) : 0 }))
+    .filter((c) => c.score >= 0)
+    .sort((a, b) => b.score - a.score)
+  const choose = (n: number) => {
+    const c = matches[n]
+    if (!c) return
+    onClose()
+    c.run()
+  }
+  return (
+    <Modal onClose={onClose} className="palette" label="Command palette">
+      <Picker
+        q={q}
+        setQ={(v) => {
+          setQ(v)
+          setI(0)
+        }}
+        i={i}
+        setI={setI}
+        count={matches.length}
+        choose={choose}
+        placeholder="Find a command"
+      />
+      <ul role="listbox" id="picks">
+        {matches.map((c, n) => (
+          <Option key={c.label} on={i === n} hover={() => setI(n)} pick={() => choose(n)}>
+            <span>{c.label}</span>
+            <small>{c.shortcut}</small>
+          </Option>
+        ))}
+      </ul>
+      {!matches.length && <p className="none">No matching commands</p>}
+    </Modal>
+  )
+}

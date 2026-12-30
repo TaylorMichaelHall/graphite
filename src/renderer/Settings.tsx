@@ -31,6 +31,7 @@ interface Props {
   onDailyFormat: (format: string) => Promise<void>
   onExport: () => void
   onImport: () => void
+  onRecover: () => void
   onUnused: () => void
   onClose: () => void
 }
@@ -481,7 +482,7 @@ export function describeSync(s: SyncStatus): string {
   return s.lastSync ? `Synced ${ago(s.lastSync)}` : 'Connecting…'
 }
 
-function Backups({ status: b }: { status: BackupStatus }) {
+function Backups({ status: b, onRecover }: { status: BackupStatus; onRecover: () => void }) {
   const [error, setError] = useState('')
   const act = (what: () => Promise<void>) => () => {
     setError('')
@@ -492,8 +493,8 @@ function Backups({ status: b }: { status: BackupStatus }) {
       <h3>Backups</h3>
       <p>
         While the vault is unlocked, Graphite copies it to another folder once a day, still encrypted. It keeps the last
-        7 days with a backup and one for each of 6 months. To go back to one, copy it somewhere else and choose “Open a
-        folder” on the lock screen.
+        7 days with a backup and one for each of 6 months. To restore the whole vault, choose “Restore a backup” on the
+        lock screen.
       </p>
       {b.folder ? (
         <>
@@ -523,6 +524,7 @@ function Backups({ status: b }: { status: BackupStatus }) {
           </button>
         )}
         <button onClick={act(api.chooseBackups)}>{b.folder ? 'Change folder…' : 'Choose a folder…'}</button>
+        {b.folder && <button onClick={onRecover}>Browse backups</button>}
         {b.folder && <button onClick={act(api.stopBackups)}>Turn off</button>}
       </div>
     </>
@@ -643,7 +645,7 @@ function VaultPane(p: Props) {
         <button onClick={onUnused}>Review…</button>
       </div>
 
-      {backup && <Backups status={backup} />}
+      {backup && <Backups status={backup} onRecover={p.onRecover} />}
 
       <h3>Import and export</h3>
       <div className="setting">
