@@ -4,6 +4,7 @@ import { cleanFolder, dailyFiles, dailyPath, dateOfDaily, dayNamed, isoDate, pla
 import type { Item } from '../shared/moves.ts'
 import { filesIn, outermost, planMove } from '../shared/moves.ts'
 import { basename, checkName, dirname, isMarkdown, join, titleOf } from '../shared/paths.ts'
+import { type SavedSearch, searchKey, searchLabel } from '../shared/search.ts'
 import type {
   AppState,
   BackupStatus,
@@ -15,6 +16,7 @@ import type {
   UpdateStatus,
   Workspace,
 } from '../shared/types.ts'
+import { clockTime } from '../shared/writing.ts'
 import { api, on } from './api.ts'
 import { applyTheme } from './appearance.ts'
 import { Calendar } from './Calendar.tsx'
@@ -25,7 +27,7 @@ import { files } from './files.ts'
 import { History } from './History.tsx'
 import { ImportDialog } from './Import.tsx'
 import type { NoteHandle, Target } from './NoteView.tsx'
-import { NoteView } from './NoteView.tsx'
+import { NoteView, startingText } from './NoteView.tsx'
 import { type Command, Commands, QuickOpen, Search, Tags as TagList } from './Palette.tsx'
 import { Recovery } from './Recovery.tsx'
 import type { Tab as SettingsTab } from './Settings.tsx'
@@ -39,11 +41,12 @@ import { activeTab, blankTab, closeTabs, moveTab, newTabs, openIn, renameIn, rep
 import { Unused } from './Unused.tsx'
 import type { MenuItem } from './ui.tsx'
 import { ask, ContextMenu, Icon, IconButton, isMac, mod, shortDate, wantsTab } from './ui.tsx'
+import { Tasks, WritingDialog } from './Writing.tsx'
 
 type Overlay =
-  | { kind: 'commands' | 'timeline' | 'recover' }
+  | { kind: 'tasks' | 'capture' | 'templates' | 'commands' | 'timeline' | 'recover' }
   | { kind: 'open' }
-  | { kind: 'search'; q: string }
+  | { kind: 'search'; q: string; saved?: SavedSearch }
   | { kind: 'settings'; tab: SettingsTab }
   | { kind: 'history'; path: string }
   | { kind: 'export'; scope: ExportScope }
@@ -54,6 +57,8 @@ type Overlay =
   | null
 
 export function Shell({ app }: { app: AppState }) {
+  const [focus, setFocus] = useState(false)
+  const [typewriter, setTypewriter] = useState(false)
   const [ready, setReady] = useState(false)
   const [index, setIndex] = useState<Files>(files.current)
   const [settings, setSettings] = useState<S>(null!)
@@ -318,6 +323,7 @@ export function Shell({ app }: { app: AppState }) {
     try {
       const path = await api.createUnique(join(folder, 'Untitled.md'), '')
       await refresh()
+      setFocus(false)
       open({ path, naming: true })
     } catch (e) {
       fail(e)
@@ -549,6 +555,22 @@ export function Shell({ app }: { app: AppState }) {
   const toggleOutline = () => setWs((w) => ({ ...w, outline: !w.outline }))
   const toggleSidebar = () => setWs((w) => ({ ...w, sidebar: !w.sidebar }))
 
+  const writing = !!target && isMarkdown(target.path)
+  const focused = focus && writing
+  const toggleFocus = () => {
+    setFocus(!focused)
+    note.current?.focus()
+  }
+  const capture = () => setOverlay({ kind: 'capture' })
+  const tasks = () =>
+    void saveAll()
+      .then(() => setOverlay({ kind: 'tasks' }))
+      .catch(fail)
+  const toggleSearch = (search: SavedSearch) =>
+    setWs((w) => {
+      const others = w.savedSearches.filter((s) => searchKey(s) !== searchKey(search))
+      return { ...w, savedSearches: others.length === w.savedSearches.length ? [search, ...others] : others }
+    })
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   keys.current = (e) => {
     const m = isMac ? e.metaKey : e.ctrlKey
@@ -588,6 +610,13 @@ export function Shell({ app }: { app: AppState }) {
         () => void api.setSettings({ customCss: '' }).then(() => setOverlay({ kind: 'settings', tab: 'appearance' })),
       )
     if (document.querySelector('dialog[open]')) return
+    if (m && !e.altKey && e.shiftKey && k === 'j') return run(capture)
+    if (
+      writing &&
+      (e.key === 'F11' ||
+        (focused && e.key === 'Escape' && !document.querySelector('.cm-tooltip-autocomplete, .cm-panel, .menu')))
+    )
+      return run(toggleFocus)
     if (m && e.shiftKey && k === 'f') return run(() => setOverlay({ kind: 'search', q: '' }))
     if (m && e.shiftKey && k === 'o') return run(toggleOutline)
     if (m && e.shiftKey && k === 't') return run(reopenTab)
@@ -672,6 +701,9 @@ export function Shell({ app }: { app: AppState }) {
       { label: 'New note', shortcut: mod + 'N', run: () => void newNote(target && !day ? dirname(target.path) : '') },
       { label: 'New folder', run: () => newFolder('') },
       { label: 'Today’s note', shortcut: mod + 'T', run: () => openDay(new Date()) },
+      { label: 'Quick capture', shortcut: mod + 'Shift+J', run: capture },
+      { label: 'Open tasks', run: tasks },
+      { label: 'New note from template', run: () => setOverlay({ kind: 'templates' }) },
       { label: 'Journal timeline', run: timeline },
       { label: 'Search every note', shortcut: mod + 'Shift+F', run: () => setOverlay({ kind: 'search', q: '' }) },
       { label: 'Browse tags', run: () => setOverlay({ kind: 'tags' }) },
@@ -720,6 +752,18 @@ export function Shell({ app }: { app: AppState }) {
     if (target && isMarkdown(target.path)) {
       if (info) all.push({ label: 'Export note', run: () => startExport({ kind: 'note', path: target.path }) })
       all.push(
+        {
+          label: focused ? 'Exit distraction-free writing' : 'Distraction-free writing',
+          shortcut: 'F11',
+          run: toggleFocus,
+        },
+        {
+          label: typewriter ? 'Disable typewriter scrolling' : 'Enable typewriter scrolling',
+          run: () => {
+            setTypewriter(!typewriter)
+            setFocus(true)
+          },
+        },
         { label: 'Fold everything', run: () => note.current?.fold(true) },
         { label: 'Unfold everything', run: () => note.current?.fold(false) },
         ...formatting.map(({ label, key }, i) => ({
@@ -736,10 +780,10 @@ export function Shell({ app }: { app: AppState }) {
   }
   return (
     <div
-      className={`shell ${ws.sidebar ? '' : 'collapsed'}`}
+      className={`shell ${ws.sidebar && !focused ? '' : 'collapsed'} ${focused ? 'focused' : ''} ${focused && typewriter ? 'typewriter' : ''}`}
       style={{ '--sidebar': `${ws.sidebarWidth}px` } as React.CSSProperties}
     >
-      {ws.sidebar && (
+      {ws.sidebar && !focused && (
         <aside>
           <header>
             <strong title={app.unlocked!.path}>{app.unlocked!.name}</strong>
@@ -753,6 +797,10 @@ export function Shell({ app }: { app: AppState }) {
               Today’s note
             </button>
             <button onClick={timeline}>Timeline</button>
+            <button onClick={tasks}>Tasks</button>
+            <button title={`Quick capture (${mod}Shift+J)`} onClick={capture}>
+              Capture
+            </button>
           </div>
           <Calendar
             list={index.list}
@@ -763,6 +811,23 @@ export function Shell({ app }: { app: AppState }) {
           />
           {shortcuts('pinned')}
           {shortcuts('favorites')}
+          {ws.savedSearches.length > 0 && (
+            <details className="shortcuts" open>
+              <summary>Saved searches</summary>
+              <div>
+                {ws.savedSearches.map((saved) => (
+                  <button
+                    key={searchKey(saved)}
+                    title={searchLabel(saved)}
+                    onClick={() => setOverlay({ kind: 'search', q: saved.q, saved })}
+                  >
+                    <Icon name="search" />
+                    <span>{searchLabel(saved)}</span>
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
           <section className="files">
             <header>
               <h2>Files</h2>
@@ -856,6 +921,11 @@ export function Shell({ app }: { app: AppState }) {
         </aside>
       )}
       <main>
+        {focused && (
+          <button className="exit-focus" onClick={toggleFocus}>
+            Exit focus · Esc
+          </button>
+        )}
         {tabs.list.length > 1 && (
           <TabBar
             tabs={tabs}
@@ -932,7 +1002,8 @@ export function Shell({ app }: { app: AppState }) {
                   index={index}
                   handle={handleOf(t.id)}
                   folds={ws.folds[t.target.path] ?? []}
-                  outline={ws.outline && isMarkdown(t.target.path)}
+                  typewriter={focused && typewriter}
+                  outline={!focused && ws.outline && isMarkdown(t.target.path)}
                   onOutline={toggleOutline}
                   onThisDayFolded={ws.onThisDayFolded}
                   onFoldOnThisDay={() => setWs((w) => ({ ...w, onThisDayFolded: !w.onThisDayFolded }))}
@@ -991,6 +1062,38 @@ export function Shell({ app }: { app: AppState }) {
         />
       )}
       {overlay?.kind === 'commands' && <Commands commands={commands()} onClose={overlayClose} />}
+      {overlay?.kind === 'tasks' && (
+        <Tasks
+          onClose={overlayClose}
+          onOpen={(path, offset, tab) => {
+            overlayClose()
+            open({ path, offset }, tab ? 'tab' : 'push')
+          }}
+        />
+      )}
+      {(overlay?.kind === 'capture' || overlay?.kind === 'templates') && (
+        <WritingDialog
+          capture={overlay.kind === 'capture'}
+          list={index.list}
+          save={saveAll}
+          onClose={overlayClose}
+          onCapture={async (text) => {
+            await refresh()
+            const now = new Date()
+            const path = dayPath(now)
+            const initial = files.current.list.some((f) => f.path === path)
+              ? ''
+              : await startingText(path, now, settings)
+            await api.appendCapture(path, initial, clockTime(now) + ' — ' + text)
+          }}
+          onCreated={(path) => {
+            overlayClose()
+            void refresh()
+              .then(() => open({ path }))
+              .catch(fail)
+          }}
+        />
+      )}
       {overlay?.kind === 'timeline' && (
         <Timeline
           list={index.list}
@@ -1015,6 +1118,9 @@ export function Shell({ app }: { app: AppState }) {
         <Search
           save={saveAll}
           initial={overlay.q}
+          saved={overlay.saved}
+          searches={ws.savedSearches}
+          toggle={toggleSearch}
           list={index.list}
           daily={daily}
           onOpen={(path, offset, tab) => open({ path, offset }, tab ? 'tab' : 'push')}

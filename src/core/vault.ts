@@ -20,6 +20,7 @@ import type {
   VersionInfo,
 } from '../shared/types.ts'
 import { SEARCH_LIMIT, WORKSPACE_PATH } from '../shared/types.ts'
+import type { OpenTask, TaskGroup } from '../shared/writing.ts'
 import * as c from './crypto.ts'
 import { mergeJson, mergeText } from './merge.ts'
 import {
@@ -32,6 +33,7 @@ import {
   objectKey,
   objectOfKey,
 } from './store.ts'
+import { openTasks } from './tasks.ts'
 import type { Entry, Version, VV } from './versions.ts'
 import { bump, commonBases, compare, joinVV, pin, strip, thin, unpurged } from './versions.ts'
 
@@ -243,6 +245,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     this.files.clear()
     this.texts.clear()
     this.tagged.clear()
+    this.taskCache.clear()
     this.removeAllListeners()
   }
 
@@ -384,7 +387,8 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
   }
 
   private words = new Map<string, number>()
-  /** Tags in each current note, keyed by object like the texts. */
+  /** Tasks and tags in each current note, keyed by object like the texts. */
+  private taskCache = new Map<string, OpenTask[]>()
   private tagged = new Map<string, FoundTag[]>()
 
   private tagsIn(blob: string): FoundTag[] {
@@ -469,6 +473,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
     this.texts.delete(blob)
     this.words.delete(blob)
     this.tagged.delete(blob)
+    this.taskCache.delete(blob)
   }
 
   private taken(path: string): boolean {
@@ -524,6 +529,41 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
       }
       await this.commit(updates)
       return { added: updates.size, skipped }
+    })
+  }
+
+  // Read and append in the same queue as sync and editor saves.
+  appendCapture(path: string, initial: string, entry: string): Promise<void> {
+    path = normalizePath(path)
+    return this.run(async () => {
+      if (!entry.trim() || !isMarkdown(path)) throw new Error('Enter a thought to capture.')
+      const blob = this.files.get(path)?.b
+      const before = blob ? await this.text(blob) : initial
+      const gap = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
+      await this.put(path, before + gap + entry)
+    })
+  }
+
+  tasks(): TaskGroup[] {
+    const groups: TaskGroup[] = []
+    for (const [path, e] of this.files) {
+      if (!e.b || !isMarkdown(path) || isHidden(path) || path.startsWith('Templates/')) continue
+      let tasks = this.taskCache.get(e.b)
+      if (!tasks) {
+        tasks = openTasks(this.texts.get(e.b) ?? '')
+        this.taskCache.set(e.b, tasks)
+      }
+      if (tasks.length) groups.push({ path, blob: e.b, tasks })
+    }
+    return groups.sort((a, b) => a.path.localeCompare(b.path))
+  }
+
+  completeTask(path: string, blob: string, offset: number): Promise<void> {
+    return this.run(async () => {
+      const text = this.texts.get(blob)
+      if (!text || this.files.get(path)?.b !== blob || !openTasks(text).some((t) => t.offset === offset))
+        throw new Error('This note changed. Check the updated list and try again.')
+      await this.put(path, text.slice(0, offset) + '[x]' + text.slice(offset + 3))
     })
   }
 
@@ -630,6 +670,7 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
       this.texts.delete(b)
       this.words.delete(b)
       this.tagged.delete(b)
+      this.taskCache.delete(b)
       // Whatever can't be removed now goes when the vault is next opened.
       await this.folder.remove(objectKey(b)).catch(() => {})
     }

@@ -69,6 +69,7 @@ export interface Workspace {
   sidebarWidth: number
   showHidden: boolean
   favorites: string[]
+  savedSearches: import('./search.ts').SavedSearch[]
   pinned: string[]
   recent: string[]
   outline: boolean
@@ -89,6 +90,7 @@ export const DEFAULT_WORKSPACE: Workspace = {
   sidebarWidth: 272,
   showHidden: false,
   favorites: [],
+  savedSearches: [],
   pinned: [],
   recent: [],
   outline: false,

@@ -4,6 +4,12 @@ What changed in each version, for people who use Graphite. The top section becom
 
 ## Unreleased
 
+- Press Ctrl+Shift+J (⌘Shift+J on Mac) to capture a timestamped thought in today’s note without switching tabs.
+- Open Tasks to jump to unfinished tasks or check them off across notes.
+- Choose New note from template in the command palette to create and reuse notes from Templates/.
+- Save a search with its folder and date filters and reopen it from the sidebar.
+- Press F11 for distraction-free writing. The command palette also offers typewriter scrolling.
+
 - Pin notes and keep favorites in two collapsible lists above Files.
 - Press Ctrl+P to find a command. Ctrl+O still opens notes.
 - Compare two versions of a note in Earlier versions. Added and removed lines are highlighted.

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DailyNames } from '../shared/daily.ts'
-import { dateOfDaily, isoDate } from '../shared/daily.ts'
+import { dateOfDaily } from '../shared/daily.ts'
 import { basename, dirname, isHidden, isMarkdown, titleOf } from '../shared/paths.ts'
 import type { SearchFilter } from '../shared/search.ts'
-import { fold, NO_FILTER } from '../shared/search.ts'
+import { datedFilter, fold, NO_FILTER, type SavedSearch, searchKey } from '../shared/search.ts'
 import type { TagInfo } from '../shared/tags.ts'
 import type { FileInfo, SearchHit } from '../shared/types.ts'
 import { SEARCH_LIMIT } from '../shared/types.ts'
@@ -99,6 +99,9 @@ export function QuickOpen({
 
 export function Search({
   initial,
+  saved,
+  searches,
+  toggle,
   list,
   daily,
   save,
@@ -106,6 +109,9 @@ export function Search({
   onClose,
 }: {
   initial: string
+  saved?: SavedSearch
+  searches: SavedSearch[]
+  toggle: (s: SavedSearch) => void
   list: FileInfo[]
   daily: DailyNames
   /** Saves the open note, so what was just typed is found too. */
@@ -117,7 +123,10 @@ export function Search({
   const [i, setI] = useState(0)
   const [hits, setHits] = useState<SearchHit[]>([])
   const [ran, setRan] = useState('')
-  const [filter, setFilter] = useState(NO_FILTER)
+  const [when, setWhen] = useState(saved?.when ?? '')
+  const [filter, setFilter] = useState(() => (saved ? datedFilter(saved.filter, when) : NO_FILTER))
+  const current = { q: q.trim(), filter, when }
+  const exists = searches.some((s) => searchKey(s) === searchKey(current))
   useEffect(() => {
     let live = true
     const t = setTimeout(async () => {
@@ -146,7 +155,19 @@ export function Search({
   return (
     <Modal onClose={onClose} className="palette" label="Search notes">
       <Picker q={q} setQ={setQ} i={i} setI={setI} count={flat.length} choose={choose} placeholder="Search every note" />
-      <Filters list={list} daily={daily} filter={filter} setFilter={setFilter} />
+      <Filters
+        when={when}
+        setWhen={setWhen}
+        action={
+          <button disabled={!q.trim()} onClick={() => toggle(current)}>
+            {exists ? 'Remove saved search' : 'Save search'}
+          </button>
+        }
+        list={list}
+        daily={daily}
+        filter={filter}
+        setFilter={setFilter}
+      />
       <ul role="listbox" id="picks">
         {hits.map((h) => (
           <li key={h.path} role="group">
@@ -265,6 +286,9 @@ const DATES = [
 
 /** Narrows a search to a folder or some dates. */
 function Filters({
+  when,
+  setWhen,
+  action,
   list,
   daily,
   filter,
@@ -272,10 +296,12 @@ function Filters({
 }: {
   list: FileInfo[]
   daily: DailyNames
+  when: string
+  setWhen: (when: string) => void
+  action: React.ReactNode
   filter: SearchFilter
   setFilter: (f: SearchFilter) => void
 }) {
-  const [when, setWhen] = useState('')
   const { folders, years } = useMemo(() => {
     const folders = new Set<string>()
     const years = new Set<number>()
@@ -295,19 +321,13 @@ function Filters({
   }
   const pickDates = (w: string) => {
     setWhen(w)
-    const now = new Date()
-    const [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()]
-    if (w === 'custom') return
-    if (w === '') change({ from: '', to: '' })
-    else if (w === 'week') change({ from: isoDate(new Date(y, m, d - 7)), to: '' })
-    else if (w === 'month') change({ from: isoDate(new Date(y, m, d - 30)), to: '' })
-    else if (w === 'year') change({ from: isoDate(new Date(y, m, d - 365)), to: '' })
-    else change({ from: `${w.padStart(4, '0')}-01-01`, to: `${w.padStart(4, '0')}-12-31` })
+    if (w !== 'custom') change(datedFilter(filter, w))
   }
   return (
     <div className="filters">
       <select aria-label="Folder" value={filter.folder} onChange={(e) => change({ folder: e.target.value })}>
         <option value="">All folders</option>
+        {filter.folder && !folders.includes(filter.folder) && <option>{filter.folder}</option>}
         {folders.map((f) => (
           <option key={f}>{f}</option>
         ))}
@@ -332,6 +352,7 @@ function Filters({
           <input type="date" aria-label="To" value={filter.to} onChange={(e) => change({ to: e.target.value })} />
         </div>
       )}
+      {action}
     </div>
   )
 }

@@ -1,3 +1,11 @@
+import { isoDate } from './daily.ts'
+
+export interface SavedSearch {
+  q: string
+  filter: SearchFilter
+  when: string
+}
+
 /** Limits a search to a folder, or to days written as YYYY-MM-DD. Empty means no limit. */
 export interface SearchFilter {
   folder: string
@@ -43,4 +51,28 @@ export function locate(line: string, term: string): { from: number; to: number }
   const start = folded.indexOf(term)
   if (start < 0) return null
   return { from: at[start]!, to: at[start + term.length] ?? line.length }
+}
+
+/** Recompute rolling ranges when reopening a saved search. */
+export function datedFilter(filter: SearchFilter, when: string, now = new Date()): SearchFilter {
+  if (when === 'custom') return filter
+  if (!when) return { ...filter, from: '', to: '' }
+  const days = when === 'week' ? 7 : when === 'month' ? 30 : when === 'year' ? 365 : 0
+  if (days)
+    return { ...filter, from: isoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - days)), to: '' }
+  return { ...filter, from: when.padStart(4, '0') + '-01-01', to: when.padStart(4, '0') + '-12-31' }
+}
+
+export function searchKey({ q, filter, when }: SavedSearch) {
+  return JSON.stringify([q, filter.folder, when, ...(when === 'custom' ? [filter.from, filter.to] : [])])
+}
+
+export function searchLabel({ q, filter, when }: SavedSearch) {
+  const dates =
+    when === 'custom'
+      ? [filter.from || '…', filter.to || '…'].join(' – ')
+      : ['week', 'month', 'year'].includes(when)
+        ? 'Past ' + when
+        : when
+  return [q, filter.folder, dates].filter(Boolean).join(' · ')
 }

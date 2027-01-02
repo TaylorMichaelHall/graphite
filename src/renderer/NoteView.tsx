@@ -6,6 +6,7 @@ import { dateOfDaily } from '../shared/daily.ts'
 import { findPart } from '../shared/parts.ts'
 import { basename, dirname, isImage, isMarkdown, isPdf, join, titleOf } from '../shared/paths.ts'
 import type { Backlink, Settings } from '../shared/types.ts'
+import { expandTemplate } from '../shared/writing.ts'
 import { api, on } from './api.ts'
 import { NoteBuffer } from './editor/buffer.ts'
 import { refreshEmbeds } from './editor/embed.ts'
@@ -51,6 +52,7 @@ interface Props {
   index: Files
   /** What was folded when this note was last open. */
   folds: number[]
+  typewriter: boolean
   outline: boolean
   /** Whether “On this day” is folded up. */
   onThisDayFolded: boolean
@@ -87,16 +89,12 @@ class Texts {
   }
 }
 
-async function startingText(path: string, day: Date | null, settings: Settings): Promise<string> {
+export async function startingText(path: string, day: Date | null, settings: Settings): Promise<string> {
   if (!day || !settings.dailyTemplate) return ''
   const t = files.current.resolver.resolve(settings.dailyTemplate)
   if (!t) return ''
   const { text } = await api.readText(t)
-  const now = new Date()
-  return text
-    .replace(/\{\{date(?::[^}]*)?\}\}/g, titleOf(path))
-    .replace(/\{\{title\}\}/g, titleOf(path))
-    .replace(/\{\{time(?::[^}]*)?\}\}/g, now.toTimeString().slice(0, 5))
+  return expandTemplate(text, path, new Date(), true)
 }
 
 const headingOffset = (doc: string, heading: string) => findPart(doc, heading)?.from ?? null
@@ -185,6 +183,16 @@ function Note(p: Props) {
             }),
             EditorView.updateListener.of((u) => {
               buffer?.onUpdate(u)
+              if (props.current.active && props.current.typewriter && u.docChanged && u.view.hasFocus) {
+                u.view.requestMeasure({
+                  read: (v) => v.coordsAtPos(v.state.selection.main.head),
+                  write: (rect) => {
+                    const pane = scroller.current
+                    if (rect && pane)
+                      pane.scrollTop += rect.top - pane.getBoundingClientRect().top - pane.clientHeight / 2
+                  },
+                })
+              }
               for (const w of watchers.current) w(u)
             }),
           ],

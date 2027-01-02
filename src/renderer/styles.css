@@ -2087,7 +2087,6 @@ input[type="color"] {
   margin: 10px 0;
 }
 
-.journal-nav,
 .timeline header,
 .compare {
   display: flex;
@@ -2095,10 +2094,12 @@ input[type="color"] {
   gap: 8px;
 }
 .journal-nav {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
   margin: 0 12px 10px;
 }
 .journal-nav .today-button {
-  flex: 1;
   margin: 0;
 }
 .journal-nav button {
@@ -2224,4 +2225,56 @@ input[type="color"] {
   .timeline h2 {
     flex-basis: 100%;
   }
+}
+
+.focused .bar,
+.focused .tabs,
+.focused .backlinks,
+.focused .day-title,
+.focused .title {
+  display: none;
+}
+.focused .note article {
+  padding-top: 12vh;
+}
+.typewriter .note article {
+  padding-block: 49vh;
+}
+.exit-focus {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  right: 20px;
+  opacity: 0;
+}
+.exit-focus:hover,
+.exit-focus:focus-visible {
+  opacity: 1;
+}
+.writing textarea {
+  resize: vertical;
+  min-height: 90px;
+  padding: 10px;
+  font: inherit;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.writing p:not(.error) {
+  color: var(--lead);
+}
+.tasks .feed article div {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.tasks .feed article button {
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+}
+.tasks .feed article button:hover {
+  color: var(--link);
+  text-decoration: underline;
 }

@@ -45,6 +45,11 @@ To run it from source, with Node 24 or later:
 - **Outline and folding.** A panel beside the note lists its headings. Fold headings and list items with the arrows beside them; they stay folded next time.
 - **Search** the text of every note. Accents don't matter, "quotes" find an exact phrase, and you can limit it to a folder or dates.
 - **Daily notes** in `daily_notes/YYYY-MM-DD.md`, or a folder and date format you choose. Changing the format renames the notes you have and updates their links. The calendar shades each day by how much you wrote, and finds days you've filed in subfolders, such as one per year. Click the month's name to jump to any month of any year.
+- **Quick capture.** Click Capture or press Ctrl+Shift+J while Graphite is unlocked. Type a thought and press Ctrl+Enter to append it to today’s note with the local time. Your current note stays open.
+- **Tasks.** Click Tasks for unchecked Markdown boxes grouped by note. Click the text to jump to the task or tick the box to update the original note. Hidden notes and the Templates folder are skipped.
+- **Templates.** Press Ctrl+P and choose **New note from template**. Create a template there or put a Markdown note in `Templates/`. Use `{{title}}`, `{{date}}` and `{{time}}` for the new note’s title, local date (YYYY-MM-DD) and time (HH:mm). Edit templates like any other note.
+- **Saved searches.** Choose **Save search** after entering words or tags and any folder and date filters. Open it from the sidebar to search again or remove it. Past week, month and year move with today.
+- **Distraction-free writing.** Press F11 to hide the sidebar, tabs, titles and outline. Press Esc to bring them back. To keep the line you’re typing near the middle of the window, choose **Enable typewriter scrolling** in the command palette.
 - **Timeline.** Click Timeline beside Today’s note to read your daily notes from newest to oldest. Filter by month or click a date to open that entry.
 - **On this day.** Each daily note lists what you wrote on the same date in earlier years.
 - **Vaults.** Each is a folder protected by a master password. Lock with Ctrl+L, after inactivity, or on sleep.
@@ -58,6 +63,8 @@ To run it from source, with Node 24 or later:
 | Keys                |                          |
 | ------------------- | ------------------------ |
 | Ctrl+T              | Today's note             |
+| Ctrl+Shift+J        | Quick capture            |
+| F11                 | Distraction-free writing |
 | Ctrl+O              | Open or create a note    |
 | Ctrl+P              | Command palette          |
 | Ctrl+Shift+F        | Search every note        |

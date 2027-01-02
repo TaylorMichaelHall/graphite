@@ -2037,7 +2037,91 @@ async function journalTools() {
   }
 }
 
+async function writingTools() {
+  const d = await launch('writing-tools')
+  const { page } = d
+  const press = (key) => page.keyboard.press(key)
+  const run = async (q) => {
+    await press('Control+p')
+    await page.getByPlaceholder('Find a command').fill(q)
+    await press('Enter')
+  }
+  try {
+    await create(d)
+    const today = await page.innerText('.where')
+    await page.keyboard.type('Morning')
+    await press('Control+Shift+j')
+    await page.fill('.writing textarea', 'Remember lunch')
+    await press('Control+Enter')
+    await until('captured in the open editor', async () =>
+      /^Morning\n\n\d\d:\d\d — Remember lunch$/.test(await editorText(page)),
+    )
+    await run('New note from template')
+    await page.fill('.writing input', 'Meeting')
+    await press('Enter')
+    await page.waitForSelector('.where >> text="Templates/Meeting.md"')
+    await page.click('.cm-content')
+    await page.keyboard.insertText('# {{title}} {{date}} {{time}}\n- [ ] Follow up')
+    await run('New note from template')
+    await page.fill('.writing input', 'Work/Planning')
+    await press('Enter')
+    await until('new note from template', async () =>
+      /^# Planning \d{4}-\d\d-\d\d \d\d:\d\d\n- \[ \] Follow up$/.test(await editorText(page)),
+    )
+    await page.click('.journal-nav >> text="Capture"')
+    await page.fill('.writing textarea', 'Another thought')
+    await page.click('.writing .primary')
+    await until('appended in background', async () => (await text(page, today)).endsWith('Another thought'))
+    assert.equal(await page.innerText('.where'), 'Work/Planning.md')
+    await page.click('.journal-nav >> text="Tasks"')
+    await page.waitForSelector('.tasks input')
+    assert.equal(await page.locator('.tasks input').count(), 1)
+    await page.click('.tasks input')
+    await page.waitForSelector('.tasks >> text=/No open tasks/')
+    await press('Escape')
+    await until('completion reflected in editor', async () => (await editorText(page)).includes('[x] Follow up'))
+    await press('Control+Shift+f')
+    await page.getByPlaceholder('Search every note').fill('Follow')
+    await page.selectOption('.filters select[aria-label=Folder]', 'Work')
+    await page.selectOption('.filters select[aria-label=Dates]', 'week')
+    await page.click('.filters button')
+    await press('Escape')
+    await page.click('.shortcuts button')
+    assert.equal(await page.inputValue('.filters select[aria-label=Folder]'), 'Work')
+    assert.equal(await page.inputValue('.filters select[aria-label=Dates]'), 'week')
+    await page.waitForSelector('.snippet >> text=/Follow/')
+    await until(
+      'saved search persisted',
+      async () => (await call(page, 'getWorkspace')).savedSearches[0]?.q === 'Follow',
+    )
+    await page.click('.filters button')
+    await press('Escape')
+    assert.equal(await page.locator('.shortcuts button').count(), 0)
+    await press('F11')
+    await page.waitForSelector('.focused')
+    assert.equal(await page.isVisible('.bar'), false)
+    assert.equal(await page.isVisible('aside'), false)
+    await run('Enable typewriter scrolling')
+    await page.waitForSelector('.typewriter')
+    await press('Control+End')
+    await page.keyboard.insertText('\n' + 'Another line\n'.repeat(50))
+    await until('cursor centered', () =>
+      page.evaluate(() => {
+        const cursor = document.querySelector('.cm-cursor')
+        return cursor && Math.abs(cursor.getBoundingClientRect().top - window.innerHeight / 2) < 50
+      }),
+    )
+    await press('Escape')
+    await page.waitForSelector('aside')
+    assert.equal(await page.isVisible('.bar'), true)
+    assert.deepEqual(d.errors, [])
+  } finally {
+    await d.close()
+  }
+}
+
 const all = {
+  writingTools,
   journalTools,
   coding,
   updating,
