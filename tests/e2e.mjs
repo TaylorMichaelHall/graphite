@@ -2120,7 +2120,59 @@ async function writingTools() {
   }
 }
 
+async function statistics() {
+  const d = await launch('statistics')
+  const { page } = d
+  try {
+    await create(d)
+    const show = () => page.getByRole('button', { name: 'Statistics', exact: true }).click()
+    await show()
+    await page.waitForSelector('.statistics >> text=/Write in a daily note/')
+    await page.keyboard.press('Escape')
+    for (const [p, content] of Object.entries({
+      'Garden.md': '[[Spring plans]] [[Seed catalog]]',
+      'Spring plans.md': 'Plant tomatoes',
+      'Seed catalog.md': 'Seeds',
+      'Orchard.md': '[[Spring plans]] [[Seed catalog]]',
+      'Loose ends.md': 'Alone',
+      'daily_notes/2023-12-30.md': '[[Orchard]]',
+      'daily_notes/2024-02-28.md': '[[Garden]] [[Garden]]',
+      'daily_notes/2024-02-29.md': '[[Garden]] [[Orchard]]',
+      'daily_notes/2024-04-02.md': '[[Garden]]',
+    }))
+      await call(page, 'createNote', p, content)
+    await show()
+    await page.selectOption('.statistics select', '2024')
+    await page.waitForSelector('.stat-matrix button[title="Garden.md"]')
+    assert.deepEqual(await page.locator('.totals dd').allTextContents(), ['3', '5', '2', '2'])
+    assert.equal(await page.innerText('.stat-matrix div:has(> button[title="Garden.md"]) > strong'), '3')
+    await page.locator('.stat-matrix button[aria-expanded]').first().click()
+    assert.equal(await page.locator('.stat-entries button').count(), 2)
+    await shot(page, 'statistics-journal')
+    await page.click('.stat-matrix button[title="Garden.md"]')
+    await page.waitForSelector('.stat-detail >> text=/Both link to/')
+    await shot(page, 'statistics-links')
+    await page.click('.stat-detail > button[title="Orchard.md"]')
+    assert.equal(await page.innerText('.stat-detail header strong'), 'Orchard.md')
+    await page.click('[aria-label="Previous connection"]')
+    assert.equal(await page.innerText('.stat-detail header strong'), 'Garden.md')
+    await page.selectOption('.stat-list select', 'alone')
+    assert.equal(await page.locator('.stat-list button').count(), 1)
+    await page.click('.stat-list button')
+    await page.click('.statistics >> text="Open note"')
+    await page.waitForSelector('.where >> text="Loose ends.md"')
+    await show()
+    await page.selectOption('.statistics select', '2024')
+    await page.locator('.stat-grid button').nth(1).click()
+    await page.waitForSelector('.where >> text=/2024-02-29/')
+    assert.deepEqual(d.errors, [])
+  } finally {
+    await d.close()
+  }
+}
+
 const all = {
+  statistics,
   writingTools,
   journalTools,
   coding,

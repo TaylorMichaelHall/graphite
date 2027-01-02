@@ -4,6 +4,9 @@ What changed in each version, for people who use Graphite. The top section becom
 
 ## Unreleased
 
+- Open Statistics beside Lock to browse a year of journal activity and see which entries mentioned a note each month.
+- Explore note connections, find unlinked notes and discover notes that share references.
+
 - Press Ctrl+Shift+J (⌘Shift+J on Mac) to capture a timestamped thought in today’s note without switching tabs.
 - Open Tasks to jump to unfinished tasks or check them off across notes.
 - Choose New note from template in the command palette to create and reuse notes from Templates/.

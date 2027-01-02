@@ -23,6 +23,7 @@ import { SEARCH_LIMIT, WORKSPACE_PATH } from '../shared/types.ts'
 import type { OpenTask, TaskGroup } from '../shared/writing.ts'
 import * as c from './crypto.ts'
 import { mergeJson, mergeText } from './merge.ts'
+import { noteStatistics } from './statistics.ts'
 import {
   BACKUP_MARK,
   deviceKey,
@@ -542,6 +543,10 @@ export class Vault extends EventEmitter<{ change: [paths: string[]]; commit: [pa
       const gap = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
       await this.put(path, before + gap + entry)
     })
+  }
+
+  statistics() {
+    return noteStatistics(this.list(), this.texts)
   }
 
   tasks(): TaskGroup[] {

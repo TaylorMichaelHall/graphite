@@ -57,6 +57,7 @@ export interface Api {
   /** Deletes files in the trash for good. */
   erase(paths: string[]): void
   appendCapture(path: string, initial: string, entry: string): void
+  statistics(): import('./statistics.ts').NoteStats[]
   tasks(): import('./writing.ts').TaskGroup[]
   completeTask(path: string, blob: string, offset: number): void
   search(query: string, filter: SearchFilter): SearchHit[]

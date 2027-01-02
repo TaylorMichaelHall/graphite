@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 
 const PATHS = {
+  statistics: 'M2 14h12M3 11V8m5 3V2m5 9V5',
   commands: 'M6 6H4a2 2 0 1 1 2-2v8a2 2 0 1 1-2-2h8a2 2 0 1 1-2 2V4a2 2 0 1 1 2 2H6',
   star: 'M8 1.5l2 4.2 4.5.6-3.3 3.2.8 4.5-4-2.1L4 14l.8-4.5-3.3-3.2L6 5.7z',
   pin: 'M6 2h7l-1 2v4l2 2H5l2-2V4zM9.5 10v4.5',

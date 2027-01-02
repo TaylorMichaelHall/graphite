@@ -32,6 +32,7 @@ import { type Command, Commands, QuickOpen, Search, Tags as TagList } from './Pa
 import { Recovery } from './Recovery.tsx'
 import type { Tab as SettingsTab } from './Settings.tsx'
 import { describeSync, Settings } from './Settings.tsx'
+import { Statistics } from './Statistics.tsx'
 import { TabBar } from './TabBar.tsx'
 import { Timeline } from './Timeline.tsx'
 import { Trash } from './Trash.tsx'
@@ -45,6 +46,7 @@ import { Tasks, WritingDialog } from './Writing.tsx'
 
 type Overlay =
   | { kind: 'tasks' | 'capture' | 'templates' | 'commands' | 'timeline' | 'recover' }
+  | { kind: 'statistics'; links: boolean }
   | { kind: 'open' }
   | { kind: 'search'; q: string; saved?: SavedSearch }
   | { kind: 'settings'; tab: SettingsTab }
@@ -646,6 +648,10 @@ export function Shell({ app }: { app: AppState }) {
     )
   }
 
+  const statistics = (links = false) =>
+    void saveAll()
+      .then(() => setOverlay({ kind: 'statistics', links }))
+      .catch(fail)
   const timeline = () =>
     void saveAll()
       .then(refresh)
@@ -704,6 +710,8 @@ export function Shell({ app }: { app: AppState }) {
       { label: 'Quick capture', shortcut: mod + 'Shift+J', run: capture },
       { label: 'Open tasks', run: tasks },
       { label: 'New note from template', run: () => setOverlay({ kind: 'templates' }) },
+      { label: 'Journal statistics', run: () => statistics() },
+      { label: 'Note connections', run: () => statistics(true) },
       { label: 'Journal timeline', run: timeline },
       { label: 'Search every note', shortcut: mod + 'Shift+F', run: () => setOverlay({ kind: 'search', q: '' }) },
       { label: 'Browse tags', run: () => setOverlay({ kind: 'tags' }) },
@@ -787,6 +795,7 @@ export function Shell({ app }: { app: AppState }) {
         <aside>
           <header>
             <strong title={app.unlocked!.path}>{app.unlocked!.name}</strong>
+            <IconButton icon="statistics" label="Statistics" onClick={() => statistics()} />
             <button className="lock" onClick={lock} title={`Lock the vault (${mod}L)`}>
               <Icon name="lock" />
               Lock
@@ -1062,6 +1071,18 @@ export function Shell({ app }: { app: AppState }) {
         />
       )}
       {overlay?.kind === 'commands' && <Commands commands={commands()} onClose={overlayClose} />}
+      {overlay?.kind === 'statistics' && (
+        <Statistics
+          settings={settings}
+          current={target?.path}
+          startLinks={overlay.links}
+          onClose={overlayClose}
+          onOpen={(path, tab) => {
+            overlayClose()
+            open({ path }, tab ? 'tab' : 'push')
+          }}
+        />
+      )}
       {overlay?.kind === 'tasks' && (
         <Tasks
           onClose={overlayClose}

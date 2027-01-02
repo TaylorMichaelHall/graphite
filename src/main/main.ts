@@ -204,6 +204,7 @@ const api: Handlers = {
   undelete: (paths) => open().vault.undelete(paths),
   erase: (paths) => open().vault.erase(paths),
   appendCapture: (path, initial, entry) => open().vault.appendCapture(path, initial, entry),
+  statistics: () => open().vault.statistics(),
   tasks: () => open().vault.tasks(),
   completeTask: (path, blob, offset) => open().vault.completeTask(path, blob, offset),
   search: async (q, filter) => {

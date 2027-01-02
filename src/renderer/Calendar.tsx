@@ -5,7 +5,7 @@ import { MonthPicker } from './MonthPicker.tsx'
 import { Icon, IconButton, wantsTab } from './ui.tsx'
 
 /** How dark to shade a day: like pencil grades, from a light 4H to a dark 6B. */
-const shade = (words: number) => (words <= 0 ? 0 : words < 60 ? 1 : words < 200 ? 2 : words < 500 ? 3 : 4)
+export const shade = (words: number) => (words <= 0 ? 0 : words < 60 ? 1 : words < 200 ? 2 : words < 500 ? 3 : 4)
 
 export function Calendar({
   list,
